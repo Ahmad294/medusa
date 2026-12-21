@@ -1,0 +1,129 @@
+package cmd
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"strings"
+
+	"github.com/jonasvinther/medusa/pkg/vaultengine"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+)
+
+// maxTokenFileSize bounds how much is read from --token-file. Vault tokens
+// are well under 1 KiB; anything bigger is the wrong file.
+const maxTokenFileSize = 64 * 1024
+
+// warn prints a security warning to stderr, keeping stdout clean for data.
+func warn(cmd *cobra.Command, format string, args ...interface{}) {
+	fmt.Fprintf(cmd.ErrOrStderr(), "WARNING: "+format+"\n", args...)
+}
+
+// resolveToken decides where the Vault token comes from, in this order:
+//  1. --token (works, but warns: visible in the process list and shell history)
+//  2. --token-file
+//  3. VAULT_TOKEN from the environment or the Medusa config file
+//
+// The chosen token is stored in the "token" flag for the commands to use.
+func resolveToken(cmd *cobra.Command) error {
+	flags := cmd.Flags()
+	tokenFile, _ := flags.GetString("token-file")
+
+	// A token stored in the config file is exposed if the file is readable
+	// by other users, whichever source ends up being used.
+	if path := viper.ConfigFileUsed(); path != "" && viper.InConfig("vault_token") {
+		if loose, err := isAccessibleByOthers(path); err == nil && loose {
+			warn(cmd, "config file %s contains a Vault token and is accessible by other users. Restrict it with: chmod 600 %s", path, path)
+		}
+	}
+
+	if flags.Changed("token") {
+		if tokenFile != "" {
+			return errors.New("--token and --token-file cannot be used together")
+		}
+		warn(cmd, "--token exposes the Vault token in the process list and shell history. Use --token-file or the VAULT_TOKEN environment variable instead.")
+		return nil
+	}
+
+	if tokenFile != "" {
+		token, err := readTokenFile(cmd, tokenFile)
+		if err != nil {
+			return err
+		}
+		return flags.Set("token", token)
+	}
+
+	if viper.IsSet("VAULT_TOKEN") {
+		return flags.Set("token", viper.GetString("VAULT_TOKEN"))
+	}
+
+	return nil
+}
+
+// readTokenFile reads a Vault token from path, ignoring surrounding whitespace.
+func readTokenFile(cmd *cobra.Command, path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("unable to open token file: %w", err)
+	}
+	defer f.Close()
+
+	data, err := io.ReadAll(io.LimitReader(f, maxTokenFileSize+1))
+	if err != nil {
+		return "", fmt.Errorf("unable to read token file: %w", err)
+	}
+	if len(data) > maxTokenFileSize {
+		return "", fmt.Errorf("token file %s is larger than %d bytes", path, maxTokenFileSize)
+	}
+
+	token := strings.TrimSpace(string(data))
+	if token == "" {
+		return "", fmt.Errorf("token file %s is empty", path)
+	}
+
+	if loose, err := isAccessibleByOthers(path); err == nil && loose {
+		warn(cmd, "token file %s is accessible by other users. Restrict it with: chmod 600 %s", path, path)
+	}
+
+	return token, nil
+}
+
+// isAccessibleByOthers reports whether a file can be read or written by users
+// other than its owner. It always reports false on Windows, where access is
+// controlled by ACLs rather than permission bits.
+func isAccessibleByOthers(path string) (bool, error) {
+	if runtime.GOOS == "windows" {
+		return false, nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().Perm()&0o077 != 0, nil
+}
+
+// newVaultClient builds a Vault client from the global connection flags.
+// Callers must defer closeVaultClient.
+func newVaultClient(cmd *cobra.Command) (*vaultengine.Client, error) {
+	flags := cmd.Flags()
+	var cfg vaultengine.ClientConfig
+	cfg.Address, _ = flags.GetString("address")
+	cfg.Token, _ = flags.GetString("token")
+	cfg.Namespace, _ = flags.GetString("namespace")
+	cfg.Insecure, _ = flags.GetBool("insecure")
+	cfg.Kubernetes, _ = flags.GetBool("kubernetes")
+	cfg.Role, _ = flags.GetString("role")
+	cfg.AuthPath, _ = flags.GetString("kubernetes-auth-path")
+
+	return vaultengine.NewClient(cfg)
+}
+
+// closeVaultClient revokes a token obtained through Kubernetes login.
+func closeVaultClient(cmd *cobra.Command, client *vaultengine.Client) {
+	if err := client.Close(); err != nil {
+		warn(cmd, "unable to revoke the Kubernetes login token, it stays valid until it expires: %v", err)
+	}
+}

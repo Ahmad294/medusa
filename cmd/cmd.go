@@ -23,13 +23,8 @@ Created by Jonas Vinther & Henrik Høegh.`,
 			}
 		}
 
-		token, _ := cmd.Flags().GetString("token")
-		if viper.IsSet("VAULT_TOKEN") && token == "" {
-			value := viper.Get("VAULT_TOKEN").(string)
-			err := cmd.Flags().Set("token", value)
-			if err != nil {
-				return err
-			}
+		if err := resolveToken(cmd); err != nil {
+			return err
 		}
 
 		role, _ := cmd.Flags().GetString("role")
@@ -79,7 +74,8 @@ func Execute() error {
 
 func init() {
 	rootCmd.PersistentFlags().StringP("address", "a", "", "Address of the Vault server")
-	rootCmd.PersistentFlags().StringP("token", "t", "", "Vault authentication token")
+	rootCmd.PersistentFlags().StringP("token", "t", "", "Vault authentication token (discouraged: visible in the process list; use --token-file or VAULT_TOKEN)")
+	rootCmd.PersistentFlags().StringP("token-file", "", "", "Read the Vault authentication token from this file")
 	rootCmd.PersistentFlags().StringP("role", "r", "", "Vault role for Kubernetes JWT authentication")
 	rootCmd.PersistentFlags().BoolP("kubernetes", "", false, "Authenticate using the Kubernetes JWT token")
 	rootCmd.PersistentFlags().StringP("kubernetes-auth-path", "", "", "Authentication mount point within Vault for Kubernetes")

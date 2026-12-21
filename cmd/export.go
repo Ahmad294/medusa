@@ -27,20 +27,18 @@ var exportCmd = &cobra.Command{
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
-		vaultAddr, _ := cmd.Flags().GetString("address")
-		vaultToken, _ := cmd.Flags().GetString("token")
-		vaultRole, _ := cmd.Flags().GetString("role")
-		kubernetes, _ := cmd.Flags().GetBool("kubernetes")
-		authPath, _ := cmd.Flags().GetString("kubernetes-auth-path")
-		insecure, _ := cmd.Flags().GetBool("insecure")
-		namespace, _ := cmd.Flags().GetString("namespace")
 		engineType, _ := cmd.Flags().GetString("engine-type")
 		doEncrypt, _ := cmd.Flags().GetBool("encrypt")
 		exportFormat, _ := cmd.Flags().GetString("format")
 		output, _ := cmd.Flags().GetString("output")
 		keysOnly, _ := cmd.Flags().GetBool("display-keys-only")
 
-		client := vaultengine.NewClient(vaultAddr, vaultToken, insecure, namespace, vaultRole, kubernetes, authPath)
+		client, err := newVaultClient(cmd)
+		if err != nil {
+			return err
+		}
+		defer closeVaultClient(cmd, client)
+
 		engine, path, err := client.MountpathSplitPrefix(path)
 		if err != nil {
 			fmt.Println(err)

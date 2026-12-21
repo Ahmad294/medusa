@@ -13,7 +13,10 @@ func newTestClient(t *testing.T, handler http.HandlerFunc) *Client {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	client := NewClient(srv.URL, "test-token", false, "", "", false, "")
+	client, err := NewClient(ClientConfig{Address: srv.URL, Token: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	client.UseEngine("secret")
 	client.SetEngineType("kv2")
 	return client
