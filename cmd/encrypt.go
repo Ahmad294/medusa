@@ -37,22 +37,9 @@ var encryptCmd = &cobra.Command{
 			fmt.Println(string([]byte(encryptedData)))
 			fmt.Println(string(encryptedKey))
 		} else {
-			// Write to file
-			// First encrypted data
-			err = vaultengine.WriteToFile(output, []byte(encryptedData))
-			if err != nil {
-				return err
-			}
-			err = vaultengine.AppendStringToFile(output, "\n")
-			if err != nil {
-				return err
-			}
-			// Then encrypted AES key
-			err = vaultengine.AppendStringToFile(output, encryptedKey)
-			if err != nil {
-				return err
-			}
-			err = vaultengine.AppendStringToFile(output, "\n")
+			// Write the encrypted data followed by the encrypted AES key
+			// in a single owner-only write.
+			err = vaultengine.WriteToFile(output, []byte(encryptedData+"\n"+encryptedKey+"\n"))
 			if err != nil {
 				return err
 			}

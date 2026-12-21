@@ -3,9 +3,9 @@ package vaultengine
 import (
 	"encoding/json"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v2"
@@ -36,33 +36,54 @@ func ConvertToJSON(folder Folder) ([]byte, error) {
 	return json, nil
 }
 
-// WriteToFile will create a file and store the provieded data in it
-func WriteToFile(file string, data []byte) error {
-	// file, _ := json.MarshalIndent(data, "", " ")
+// WriteToFile stores data in file with owner-only permissions (0600).
+//
+// Exports contain secrets, so the file must never be readable by other users.
+// The data is written to a temporary file in the same directory, flushed to
+// disk and then renamed over the destination. This means:
+//   - the destination never exists with partial content or loose permissions,
+//   - an existing file is replaced with a new 0600 file, so its old
+//     permissions are not inherited,
+//   - a symlink at the destination is replaced, not followed, so it cannot
+//     redirect the secrets to another location.
+//
+// On Windows the permission bits only control the read-only attribute; access
+// is governed by the ACLs of the target directory.
+func WriteToFile(file string, data []byte) (err error) {
+	dir := filepath.Dir(file)
 
-	err := ioutil.WriteFile(file, data, 0644)
-
-	return err
-}
-
-/**
- * Append string to the end of file
- *
- * path: the path of the file
- * text: the string to be appended. If you want to append text line to file,
- *       put a newline '\n' at the of the string.
- */
-func AppendStringToFile(path, text string) error {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, os.ModeAppend)
+	tmp, err := os.CreateTemp(dir, ".medusa-*.tmp")
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to create output file in %s: %w", dir, err)
 	}
-	defer f.Close()
+	tmpName := tmp.Name()
 
-	_, err = f.WriteString(text)
-	if err != nil {
-		return err
+	// Remove the temporary file on any failure.
+	defer func() {
+		if err != nil {
+			tmp.Close()
+			os.Remove(tmpName)
+		}
+	}()
+
+	// os.CreateTemp already uses 0600; set it explicitly to be independent of
+	// that implementation detail.
+	if err = tmp.Chmod(0o600); err != nil {
+		return fmt.Errorf("unable to set permissions on output file: %w", err)
 	}
+	if _, err = tmp.Write(data); err != nil {
+		return fmt.Errorf("unable to write output file: %w", err)
+	}
+	if err = tmp.Sync(); err != nil {
+		return fmt.Errorf("unable to flush output file: %w", err)
+	}
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("unable to close output file: %w", err)
+	}
+	if err = os.Rename(tmpName, file); err != nil {
+		return fmt.Errorf("unable to move output file into place: %w", err)
+	}
+
 	return nil
 }
 

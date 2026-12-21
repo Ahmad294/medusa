@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -36,5 +37,17 @@ func TestImport(t *testing.T) {
 
 	if err != nil {
 		t.Error("Failed parsing yaml")
+	}
+}
+
+func TestImportErrorDoesNotLeakValues(t *testing.T) {
+	// A scalar at the top level is not a valid import document; the yaml
+	// library quotes the value in its error message.
+	_, err := Import([]byte("hunter2"))
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Contains(err.Error(), "hunter") {
+		t.Fatalf("import error leaks the value: %q", err)
 	}
 }

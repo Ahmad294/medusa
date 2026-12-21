@@ -1,8 +1,10 @@
 package importer
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 
 	"gopkg.in/yaml.v2"
 )
@@ -24,13 +26,24 @@ func Import(byteValue []byte) (parsedYaml ParsedYaml, err error) {
 
 	err = yaml.Unmarshal(byteValue, &rawYaml)
 	if err != nil {
-		return nil, err
+		return nil, redactYAMLError(err)
 	}
 
 	// Parse the yaml data using a recursive loop
 	parseYaml(rawYaml, &parsedYaml, "")
 
 	return parsedYaml, nil
+}
+
+// quotedValue matches the backtick-quoted value excerpts the yaml library
+// includes in its type errors, for example: cannot unmarshal !!str `hunter2`.
+var quotedValue = regexp.MustCompile("`[^`]*`")
+
+// redactYAMLError removes value excerpts from a yaml parse error. The import
+// data contains secrets, and the error is printed to the terminal or to logs,
+// so only the structural part of the message (line numbers, types) is kept.
+func redactYAMLError(err error) error {
+	return errors.New(quotedValue.ReplaceAllString(err.Error(), "`<redacted>`"))
 }
 
 func parseYaml(rawYaml RawYaml, parsedYaml *ParsedYaml, path string) {
