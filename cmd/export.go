@@ -54,10 +54,7 @@ var exportCmd = &cobra.Command{
 		}
 
 		if keysOnly {
-			err = removeValues(exportData)
-			if err != nil {
-				return err
-			}
+			removeValues(exportData)
 		}
 
 		// Convert export to json or yaml
@@ -106,18 +103,18 @@ var exportCmd = &cobra.Command{
 	},
 }
 
-func removeValues(exportData vaultengine.Folder) error {
+// removeValues replaces every secret value with a mask, keeping only the
+// folder and key structure. Any value that is not a folder is masked,
+// whatever its type: an unexpected type must never end up printed.
+func removeValues(exportData vaultengine.Folder) {
 	for k, v := range exportData {
 		switch r := v.(type) {
 		case vaultengine.Folder:
 			removeValues(r)
 		case map[string]interface{}:
 			removeValues(r)
-		case string:
-			exportData[k] = "********"
 		default:
-			return errors.New(fmt.Sprintf("Unknown type %T", r))
+			exportData[k] = "********"
 		}
 	}
-	return nil
 }
