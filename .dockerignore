@@ -1,0 +1,18 @@
+# Keep secrets, keys and local state out of the Docker build context.
+.git
+.github
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.enc
+*.vault
+*.tmp
+**/config.yaml
+bin/
+dist/
+assets/
+docs/
+test/
+scripts/

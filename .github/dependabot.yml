@@ -1,8 +1,6 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://docs.github.com/github/administering-a-repository/configuration-options-for-dependency-updates
-
+# Keeps Go modules, the Docker builder image and the pinned GitHub Actions
+# up to date. Actions are pinned by commit SHA; Dependabot updates both the
+# SHA and the version comment.
 version: 2
 updates:
   - package-ecosystem: "gomod"
@@ -11,6 +9,11 @@ updates:
       interval: "weekly"
 
   - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"

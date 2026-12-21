@@ -1,21 +1,41 @@
+version: 2
+
+project_name: medusa
+
 builds:
-  -
-    # Custom environment variables to be set during the builds.
-    # Default is empty.
-    env:
+  - env:
       - CGO_ENABLED=0
-
+    flags:
+      - -trimpath
+      - -mod=readonly
+    # Reproducible builds: file times come from the commit.
+    mod_timestamp: "{{ .CommitTimestamp }}"
     ldflags:
-     - -X github.com/jonasvinther/medusa/cmd.Version={{.Env.VERSION}}"
-
-    # GOOS list to build for.
-    # For more info refer to: https://golang.org/doc/install/source#environment
-    # Defaults are darwin and linux.
+      - -s -w -X github.com/jonasvinther/medusa/cmd.Version={{ .Version }}
     goos:
       - darwin
       - linux
       - windows
-    
     goarch:
       - arm64
       - amd64
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# Software bill of materials for every archive (requires syft).
+sboms:
+  - artifacts: archive
+
+# Keyless signature of the checksum file, which covers every artifact.
+# Verify with: cosign verify-blob --bundle checksums.txt.sigstore.json ...
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - --yes
+      - --bundle=${signature}
+      - ${artifact}
