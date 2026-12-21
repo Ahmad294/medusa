@@ -54,11 +54,15 @@ jobs:
       run: ./medusa export secret/A -a="http://127.0.0.1:8201" -t="my-root-token" --format="json"
 
     - name: Generate certificates
-      run: openssl genrsa -out private-key.pem 2048 && openssl rsa -in private-key.pem -pubout -out public-key.pem
+      run: |
+        openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out private-key.pem
+        openssl rsa -in private-key.pem -pubout -out public-key.pem
+        openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out signing-key.pem
+        openssl rsa -in signing-key.pem -pubout -out signing-public-key.pem
     - name: Export and encrypt
-      run: ./medusa export secret/A -a="http://127.0.0.1:8201" -t="my-root-token" --encrypt true --public-key="./public-key.pem" --output encrypted-export.txt
+      run: ./medusa export secret/A -a="http://127.0.0.1:8201" -t="my-root-token" --encrypt --public-key="./public-key.pem" --signing-key="./signing-key.pem" --output encrypted-export.txt
     - name: Decrypt and import
-      run: ./medusa import secret/decrypted encrypted-export.txt -a="http://127.0.0.1:8201" -t="my-root-token" --decrypt true --private-key private-key.pem
+      run: ./medusa import secret/decrypted encrypted-export.txt -a="http://127.0.0.1:8201" -t="my-root-token" --decrypt --private-key private-key.pem --verify-key signing-public-key.pem
     - name: Print version
       run: ./medusa version
 
