@@ -1,79 +1,67 @@
 #!/bin/bash
+# Starts a local Vault dev server with TLS for testing Medusa.
+# Development only: Vault runs in dev mode with a root token.
+set -euo pipefail
 
-# Set variables
-export SCRIPT_SOURCE=$(dirname "${BASH_SOURCE[0]}")
+# Files created by this script (certificates, tokens) are private.
+umask 077
+
+SCRIPT_SOURCE=$(dirname "${BASH_SOURCE[0]}")
 export VAULT_VOLUME=/tmp/vault/data/vault-volume
-export VAULT_TOKEN="00000000-0000-0000-0000-000000000000"
+# Random root token per run instead of a well-known value.
+export VAULT_TOKEN="${VAULT_TOKEN:-$(openssl rand -hex 16)}"
+# Vault is only published on the loopback interface.
+export VAULT_ADDR="https://127.0.0.1:8201"
+CA_CERT="$VAULT_VOLUME/vault.local.crt"
 
-if ! [ -x "$(command -v ip)" ]; then
-  echo "The command ip is not found, reverting to localhost"
-  export HOST_IP="localhost"
-else
-    export HOST_IP=$(ip route get 1 | sed -n 's/^.*src \([0-9.]*\) .*$/\1/p')
+# Remove certificates from a previous run. They are owned by the Vault
+# container user, so delete them from a container that only mounts /tmp/vault.
+if [ -d "$VAULT_VOLUME" ]; then
+  echo "Removing old certificate folder"
+  docker run --rm -v /tmp/vault:/cleanup alpine:3 sh -c 'rm -rf /cleanup/data'
 fi
+echo "Creating folder for certificates"
+mkdir -p "$VAULT_VOLUME"
 
-export VAULT_ADDR="https://$HOST_IP:8201"
+# Self-signed certificate valid for the loopback address, so clients can
+# verify it with --ca-cert instead of disabling verification.
+openssl req -new -newkey rsa:4096 -days 30 -nodes -x509 \
+    -subj "/CN=vault.local" \
+    -addext "subjectAltName=DNS:localhost,DNS:vault.local,IP:127.0.0.1" \
+    -keyout "$VAULT_VOLUME/vault.local.key" -out "$CA_CERT"
 
-# Cleanup the temp folder
-if [ -d "$VAULT_VOLUME" ] 
-then
-    echo "removing old certificate folder"
-    # Setting UID to 100 for the certificates for Vault to use
-    docker run -d -u root -v /:/tmp/vault:rw alpine:latest rm -rf /tmp/vault/tmp/vault
-fi
-    echo "Creating folder for certificates"
-    mkdir -p $VAULT_VOLUME
-
-# Generate self signed certificates for Vault to use
-openssl req -new -newkey rsa:4096 -days 365 -nodes -x509 \
-    -subj "/C=US/ST=Denial/L=Springfield/O=Dis/CN=vault.local" \
-    -keyout $VAULT_VOLUME/vault.local.key  -out $VAULT_VOLUME/vault.local.crt
-
-# Change permission on Vault volume folder
-chmod 700 $VAULT_VOLUME/*
-
-# Setting UID to 100 for the certificates for Vault to use
-docker run -d -u root -v $VAULT_VOLUME:/tmp/vault:rw alpine:latest chown -R 100:1000 ls /tmp/vault
+# The Vault container runs as uid 100.
+docker run --rm -v "$VAULT_VOLUME:/certs" alpine:3 chown -R 100:1000 /certs
 
 # Start the Vault container
-(cd $SCRIPT_SOURCE
-docker compose -f docker-compose-tls.yml up -d)
+(cd "$SCRIPT_SOURCE" && docker compose -f docker-compose-tls.yml up -d)
 
-# Wait for Vault to startup
+# Wait for Vault to start
 sleep 5
 
-# Extract the container ip for Vault and output to terminal
-VAULT_IP=$(docker inspect vault --format='{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
-echo "Vault container ip is : $VAULT_IP"
+docker run --rm --network=container:vault --cap-add IPC_LOCK \
+  -v "$CA_CERT:/ca.crt:ro" -e VAULT_ADDR=https://127.0.0.1:8201 -e VAULT_CACERT=/ca.crt \
+  hashicorp/vault:latest vault status
 
-# Run a `Vault status` to check if it is alive
-docker run --network=container:vault --cap-add IPC_LOCK -e VAULT_ADDR=https://$VAULT_IP:8201 -e VAULT_SKIP_VERIFY=true --rm hashicorp/vault:latest vault status
-
-# Echo help on how to interact with Vault from the same host
-echo "
-To run vault commands, use the following docker command:
- - For connecting to Vault on the same Docker host:
-     docker run --network=container:vault --cap-add IPC_LOCK -e VAULT_ADDR=https://$VAULT_IP:8201 -e VAULT_SKIP_VERIFY=true --rm hashicorp/vault:latest vault status 
- - For connecting to Vault from another host :
-     docker run --network=container:vault --cap-add IPC_LOCK -e VAULT_ADDR=https://$HOST_IP:8201 -e VAULT_SKIP_VERIFY=true --rm hashicorp/vault:latest vault status 
-"
-
-# Generate .env file
+# .env for docker compose style tooling; owner-only because of umask 077.
 echo "Generating .env file"
-echo -e "VAULT_ADDR=$VAULT_ADDR\nVAULT_SKIP_VERIFY=true\nVAULT_TOKEN=$VAULT_TOKEN" > .env
+printf 'VAULT_ADDR=%s\nVAULT_CACERT=%s\nVAULT_TOKEN=%s\n' "$VAULT_ADDR" "$CA_CERT" "$VAULT_TOKEN" > .env
+chmod 600 .env
 
-# Cleanup the temp folder
-if [ ! -d "~/.medusa" ]; then
-  mkdir -p ~/.medusa
-fi
-
+mkdir -p ~/.medusa
+chmod 700 ~/.medusa
 if [ -f "$HOME/.medusa/config.yaml" ]; then
   echo "Backing up existing Medusa config file"
-  cp ~/.medusa/config.yaml{,_backup}
+  cp -p ~/.medusa/config.yaml ~/.medusa/config.yaml_backup
 fi
 
 echo "Generating Medusa config file"
+printf 'VAULT_ADDR: %s\nVAULT_TOKEN: %s\n' "$VAULT_ADDR" "$VAULT_TOKEN" > ~/.medusa/config.yaml
+chmod 600 ~/.medusa/config.yaml
 
-echo "VAULT_ADDR: $VAULT_ADDR
-VAULT_SKIP_VERIFY: true
-VAULT_TOKEN: $VAULT_TOKEN" > ~/.medusa/config.yaml
+echo "
+Vault is running at $VAULT_ADDR (loopback only).
+Point Medusa at the generated CA certificate:
+  export VAULT_CACERT=$CA_CERT
+The root token is stored in ~/.medusa/config.yaml and .env (both mode 600).
+"

@@ -23,3 +23,8 @@ bin/
 .env
 ./*.json
 ./*.yaml
+# Keys, certificates and encrypted or plaintext exports
+*.key
+*.crt
+*.enc
+*.vault

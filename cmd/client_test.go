@@ -339,3 +339,35 @@ func TestInsecureWarnsFromFlagAndEnvironment(t *testing.T) {
 		}
 	}
 }
+
+func TestTLSSettingsFromConfigFile(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	os.WriteFile(config, []byte("VAULT_CACERT: /etc/medusa/ca.pem\nVAULT_TLS_SERVER_NAME: vault.internal\n"), 0o600)
+	viper.SetConfigFile(config)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := &cobra.Command{Use: "test"}
+	cmd.Flags().AddFlagSet(rootCmd.PersistentFlags())
+	t.Cleanup(func() {
+		for _, flag := range tlsConfigKeys {
+			f := cmd.Flags().Lookup(flag)
+			f.Value.Set("")
+			f.Changed = false
+		}
+	})
+	cmd.SetErr(&bytes.Buffer{})
+
+	if err := rootCmd.PersistentPreRunE(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := cmd.Flags().GetString("ca-cert"); v != "/etc/medusa/ca.pem" {
+		t.Fatalf("ca-cert not taken from config file: %q", v)
+	}
+	if v, _ := cmd.Flags().GetString("tls-server-name"); v != "vault.internal" {
+		t.Fatalf("tls-server-name not taken from config file: %q", v)
+	}
+}

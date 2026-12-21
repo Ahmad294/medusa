@@ -63,8 +63,29 @@ Created by Jonas Vinther & Henrik Høegh.`,
 			}
 		}
 
+		// TLS settings can come from the environment or the config file, so
+		// verifying with a private CA is as easy to configure as disabling
+		// verification.
+		for key, flag := range tlsConfigKeys {
+			current, _ := cmd.Flags().GetString(flag)
+			if current == "" && viper.IsSet(key) {
+				if err := cmd.Flags().Set(flag, viper.GetString(key)); err != nil {
+					return err
+				}
+			}
+		}
+
 		return nil
 	},
+}
+
+// tlsConfigKeys maps config file / environment keys to TLS flags.
+var tlsConfigKeys = map[string]string{
+	"VAULT_CACERT":          "ca-cert",
+	"VAULT_CAPATH":          "ca-path",
+	"VAULT_CLIENT_CERT":     "client-cert",
+	"VAULT_CLIENT_KEY":      "client-key",
+	"VAULT_TLS_SERVER_NAME": "tls-server-name",
 }
 
 // Execute executes the root command.
