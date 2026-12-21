@@ -2,11 +2,10 @@ package cmd
 
 import (
 	"fmt"
-	"io"
-	"io/ioutil"
 	"strings"
 
 	"github.com/jonasvinther/medusa/pkg/importer"
+	"github.com/jonasvinther/medusa/pkg/vaultengine"
 
 	"github.com/spf13/cobra"
 )
@@ -65,8 +64,11 @@ var importCmd = &cobra.Command{
 
 			if file == "-" {
 				// Read unencrypted data from stdin
-				var inputReader io.Reader = cmd.InOrStdin()
-				data, _ = ioutil.ReadAll(inputReader)
+				data, err = importer.ReadLimited(cmd.InOrStdin())
+				if err != nil {
+					fmt.Println(err)
+					return err
+				}
 			} else {
 				// Read unencrypted data from file
 				data, err = importer.ReadFromFile(file)
@@ -84,9 +86,19 @@ var importCmd = &cobra.Command{
 			}
 		}
 
-		// Write the parsed yaml to Vault using the Vault engine
+		// Validate every destination before writing anything, so a crafted
+		// file is rejected as a whole instead of being partially imported.
+		targets := make(map[string]map[string]interface{}, len(parsedYaml))
 		for path, value := range parsedYaml {
 			path = prefix + strings.TrimPrefix(path, "/")
+			if err := vaultengine.ValidateSecretPath(path); err != nil {
+				return fmt.Errorf("refusing to import: %w", err)
+			}
+			targets[path] = value
+		}
+
+		// Write the parsed yaml to Vault using the Vault engine
+		for path, value := range targets {
 			client.SecretWrite(path, value)
 		}
 

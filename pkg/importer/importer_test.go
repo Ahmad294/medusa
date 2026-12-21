@@ -65,3 +65,12 @@ func TestImportErrorDoesNotLeakValues(t *testing.T) {
 		})
 	}
 }
+
+func TestReadLimited(t *testing.T) {
+	if _, err := readLimitedN(strings.NewReader("12345"), 5); err != nil {
+		t.Fatalf("data at the limit rejected: %v", err)
+	}
+	if _, err := readLimitedN(strings.NewReader("123456"), 5); err == nil {
+		t.Fatal("data over the limit accepted")
+	}
+}

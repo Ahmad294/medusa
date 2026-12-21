@@ -71,7 +71,9 @@ var deleteCmd = &cobra.Command{
 		// Perform deletion of the secrets
 		if isApproved {
 			for _, key := range secretPaths {
-				client.SecretDelete(key)
+				if _, err := client.SecretDelete(key); err != nil {
+					return err
+				}
 			}
 			fmt.Printf("The secrets has now been deleted\n")
 		}

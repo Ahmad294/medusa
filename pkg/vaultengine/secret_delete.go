@@ -37,6 +37,10 @@ func (client *Client) CollectPaths(path string) ([]string, error) {
 
 // SecretDelete deletet a Vault secret by given path
 func (client *Client) SecretDelete(path string) (*api.Secret, error) {
+	if err := ValidateSecretPath(path); err != nil {
+		return nil, err
+	}
+
 	infix := "/metadata"
 
 	if client.engineType == "kv1" {
