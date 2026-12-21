@@ -79,8 +79,8 @@ func WriteToFile(file string, data []byte) (err error) {
 	// Remove the temporary file on any failure.
 	defer func() {
 		if err != nil {
-			tmp.Close()
-			os.Remove(tmpName)
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
 		}
 		untrackTempFile(tmpName)
 	}()

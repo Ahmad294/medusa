@@ -67,7 +67,7 @@ func resolveToken(cmd *cobra.Command) error {
 
 // readTokenFile reads a Vault token from path, ignoring surrounding whitespace.
 func readTokenFile(cmd *cobra.Command, path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- token file path is chosen by the operator on the command line
 	if err != nil {
 		return "", fmt.Errorf("unable to open token file: %w", err)
 	}

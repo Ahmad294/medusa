@@ -235,7 +235,7 @@ func (client *Client) newVaultClient(cfg ClientConfig) error {
 	}
 	// Certificate verification is controlled only by cfg.Insecure, so the
 	// caller always knows (and can warn) when it is disabled.
-	transport.TLSClientConfig.InsecureSkipVerify = cfg.Insecure
+	transport.TLSClientConfig.InsecureSkipVerify = cfg.Insecure // #nosec G402 -- explicit operator opt-in (--insecure / VAULT_SKIP_VERIFY), warned on every run
 	if transport.TLSClientConfig.MinVersion < tls.VersionTLS12 {
 		transport.TLSClientConfig.MinVersion = tls.VersionTLS12
 	}

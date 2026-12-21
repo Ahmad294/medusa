@@ -11,7 +11,7 @@ const MaxImportSize = 256 << 20
 
 // ReadFromFile reads the content of a file, up to MaxImportSize bytes.
 func ReadFromFile(file string) (data []byte, err error) {
-	f, err := os.Open(file)
+	f, err := os.Open(file) // #nosec G304 -- import file path is chosen by the operator on the command line
 	if err != nil {
 		return nil, err
 	}

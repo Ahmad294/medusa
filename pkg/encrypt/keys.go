@@ -39,7 +39,7 @@ const (
 
 // readLimited reads at most limit bytes from path and fails if the file is larger.
 func readLimited(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- key and input paths are chosen by the operator on the command line
 	if err != nil {
 		return nil, err
 	}

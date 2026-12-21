@@ -2,9 +2,9 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 
+	"github.com/jonasvinther/medusa/pkg/importer"
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 	"github.com/spf13/cobra"
 )
@@ -24,7 +24,7 @@ var encryptCmd = &cobra.Command{
 		file := args[0]
 		output, _ := cmd.Flags().GetString("output")
 
-		data, err := os.ReadFile(file)
+		data, err := importer.ReadFromFile(file)
 		if err != nil {
 			return err
 		}
