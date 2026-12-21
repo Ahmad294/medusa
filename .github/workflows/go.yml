@@ -45,28 +45,28 @@ jobs:
       run: docker ps -a
 
     - name: Run Medusa import
-      run: ./medusa import secret ./test/data/import-example-1.yaml -a="http://0.0.0.0:8201" -t="my-root-token" --insecure
+      run: ./medusa import secret ./test/data/import-example-1.yaml -a="http://127.0.0.1:8201" -t="my-root-token"
 
     - name: Run Medusa export yaml
-      run: ./medusa export secret/A -a="http://0.0.0.0:8201" -t="my-root-token" --insecure
+      run: ./medusa export secret/A -a="http://127.0.0.1:8201" -t="my-root-token"
     
     - name: Run Medusa export json
-      run: ./medusa export secret/A -a="http://0.0.0.0:8201" -t="my-root-token" --format="json" --insecure
+      run: ./medusa export secret/A -a="http://127.0.0.1:8201" -t="my-root-token" --format="json"
 
     - name: Generate certificates
       run: openssl genrsa -out private-key.pem 2048 && openssl rsa -in private-key.pem -pubout -out public-key.pem
     - name: Export and encrypt
-      run: ./medusa export secret/A -a="http://0.0.0.0:8201" -t="my-root-token" --insecure --encrypt true --public-key="./public-key.pem" --output encrypted-export.txt
+      run: ./medusa export secret/A -a="http://127.0.0.1:8201" -t="my-root-token" --encrypt true --public-key="./public-key.pem" --output encrypted-export.txt
     - name: Decrypt and import
-      run: ./medusa import secret/decrypted encrypted-export.txt -a="http://0.0.0.0:8201" -t="my-root-token" --insecure --decrypt true --private-key private-key.pem
+      run: ./medusa import secret/decrypted encrypted-export.txt -a="http://127.0.0.1:8201" -t="my-root-token" --decrypt true --private-key private-key.pem
     - name: Print version
       run: ./medusa version
 
 
     - name: Get secret
-      run: "curl -H 'X-Vault-Token: my-root-token' -X GET http://0.0.0.0:8201/v1/secret/data/A/B/C/D/Db"
+      run: "curl -H 'X-Vault-Token: my-root-token' -X GET http://127.0.0.1:8201/v1/secret/data/A/B/C/D/Db"
     - name: Get secret from decrypted
-      run: "curl -H 'X-Vault-Token: my-root-token' -X GET http://0.0.0.0:8201/v1/secret/data/decrypted/A/B/C/D/Db"
+      run: "curl -H 'X-Vault-Token: my-root-token' -X GET http://127.0.0.1:8201/v1/secret/data/decrypted/A/B/C/D/Db"
     - name: Go Report update
       if: ${{ github.repository == 'jonasvinther/medusa' }}
       run: "curl -X POST -F \"repo=github.com/$GITHUB_REPOSITORY\" https://goreportcard.com/checks"
