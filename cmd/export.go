@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jonasvinther/medusa/pkg/encrypt"
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 
 	"github.com/spf13/cobra"
@@ -15,7 +14,7 @@ func init() {
 	exportCmd.PersistentFlags().StringP("format", "f", "yaml", "Specify the export format [yaml|json]")
 	exportCmd.PersistentFlags().StringP("output", "o", "", "Write to file instead of stdout")
 	exportCmd.PersistentFlags().BoolP("encrypt", "e", false, "Encrypt the exported Vault data")
-	exportCmd.PersistentFlags().StringP("public-key", "p", "", "Location of the RSA public key")
+	addEncryptFlags(exportCmd)
 	exportCmd.PersistentFlags().StringP("engine-type", "m", "kv2", "Specify the secret engine type [kv1|kv2]")
 	exportCmd.PersistentFlags().BoolP("display-keys-only", "", false, "Display only keys of secrets but not their values")
 }
@@ -79,16 +78,15 @@ var exportCmd = &cobra.Command{
 		}
 
 		if doEncrypt {
-			publicKeyPath, _ := cmd.Flags().GetString("public-key")
-			encryptedKey, encryptedData := encrypt.Encrypt(publicKeyPath, output, data)
+			encrypted, err := encryptWithFlags(cmd, data)
+			if err != nil {
+				return err
+			}
 
 			if output == "" {
-				fmt.Println(string([]byte(encryptedData)))
-				fmt.Println(string(encryptedKey))
+				fmt.Print(string(encrypted))
 			} else {
-				// Write the encrypted data followed by the encrypted AES key
-				// in a single owner-only write.
-				err = vaultengine.WriteToFile(output, []byte(encryptedData+"\n"+encryptedKey+"\n"))
+				err = vaultengine.WriteToFile(output, encrypted)
 				if err != nil {
 					return err
 				}

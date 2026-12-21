@@ -6,7 +6,6 @@ import (
 	"io/ioutil"
 	"strings"
 
-	"github.com/jonasvinther/medusa/pkg/encrypt"
 	"github.com/jonasvinther/medusa/pkg/importer"
 
 	"github.com/spf13/cobra"
@@ -15,7 +14,7 @@ import (
 func init() {
 	rootCmd.AddCommand(importCmd)
 	importCmd.PersistentFlags().BoolP("decrypt", "d", false, "Decrypt the Vault data before importing")
-	importCmd.PersistentFlags().StringP("private-key", "p", "", "Location of the RSA private key")
+	addDecryptFlags(importCmd)
 	importCmd.PersistentFlags().StringP("engine-type", "m", "kv2", "Specify the secret engine type [kv1|kv2]")
 }
 
@@ -29,7 +28,6 @@ var importCmd = &cobra.Command{
 		file := args[1]
 		engineType, _ := cmd.Flags().GetString("engine-type")
 		doDecrypt, _ := cmd.Flags().GetBool("decrypt")
-		privateKey, _ := cmd.Flags().GetString("private-key")
 
 		client, err := newVaultClient(cmd)
 		if err != nil {
@@ -50,14 +48,14 @@ var importCmd = &cobra.Command{
 
 		if doDecrypt {
 			// Decrypt the data before parsing
-			decryptedData, err := encrypt.Decrypt(privateKey, file)
+			decryptedData, err := decryptFileWithFlags(cmd, file)
 			if err != nil {
 				fmt.Println(err)
 				return err
 			}
 
 			// Import and parse the data
-			parsedYaml, err = importer.Import([]byte(decryptedData))
+			parsedYaml, err = importer.Import(decryptedData)
 			if err != nil {
 				fmt.Println(err)
 				return err
