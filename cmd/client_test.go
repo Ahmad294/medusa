@@ -251,3 +251,47 @@ func TestNewVaultClientRegistersForCleanup(t *testing.T) {
 		t.Fatal("closeVaultClient did not unregister the client")
 	}
 }
+
+func TestPlainHTTPWarning(t *testing.T) {
+	if w := plainHTTPWarning("http://vault.example.com:8200"); !strings.Contains(w, "unencrypted HTTP") {
+		t.Fatalf("expected a warning for remote plain HTTP, got %q", w)
+	}
+	for _, addr := range []string{"https://vault.example.com", "http://127.0.0.1:8200", "http://localhost:8200"} {
+		if w := plainHTTPWarning(addr); w != "" {
+			t.Fatalf("unexpected warning for %s: %q", addr, w)
+		}
+	}
+}
+
+func TestInsecureWarnsFromFlagAndEnvironment(t *testing.T) {
+	for _, viaEnv := range []bool{false, true} {
+		viper.Reset()
+		viper.AutomaticEnv()
+		t.Cleanup(viper.Reset)
+
+		cmd := &cobra.Command{Use: "test", RunE: func(*cobra.Command, []string) error { return nil }}
+		cmd.Flags().AddFlagSet(rootCmd.PersistentFlags())
+		args := []string{"--address=https://127.0.0.1:8200"}
+		if viaEnv {
+			t.Setenv("VAULT_SKIP_VERIFY", "true")
+		} else {
+			args = append(args, "--insecure")
+		}
+		if err := cmd.Flags().Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cmd.Flags().Set("insecure", "false") })
+		var stderr bytes.Buffer
+		cmd.SetErr(&stderr)
+
+		if err := rootCmd.PersistentPreRunE(cmd, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := newVaultClient(cmd); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(stderr.String(), "TLS certificate verification is disabled") {
+			t.Fatalf("viaEnv=%v: expected an insecure warning, got %q", viaEnv, stderr.String())
+		}
+	}
+}

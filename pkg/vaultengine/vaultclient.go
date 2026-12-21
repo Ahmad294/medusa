@@ -2,7 +2,12 @@ package vaultengine
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -19,6 +24,20 @@ type ClientConfig struct {
 	Kubernetes bool
 	Role       string
 	AuthPath   string
+
+	// TLS settings. Empty values fall back to the standard Vault environment
+	// variables (VAULT_CACERT, VAULT_CAPATH, VAULT_CLIENT_CERT,
+	// VAULT_CLIENT_KEY, VAULT_TLS_SERVER_NAME).
+	CACert        string
+	CAPath        string
+	ClientCert    string
+	ClientKey     string
+	TLSServerName string
+
+	// AllowInsecureHTTP permits plain http:// addresses that are not on the
+	// local machine. Without it such addresses are refused, because the
+	// token would cross the network unencrypted.
+	AllowInsecureHTTP bool
 
 	// kubernetesTokenPath overrides the service account token location.
 	// Only used by tests.
@@ -118,22 +137,94 @@ func (client *Client) MountpathSplitPrefix(path string) (string, string, error) 
 	return mountPath, suffix, nil
 }
 
+// Address returns the address of the Vault server the client talks to.
+func (client *Client) Address() string {
+	return client.addr
+}
+
+// CheckTransportSecurity refuses addresses that would send the Vault token
+// over the network unencrypted: http:// to anything other than the local
+// machine, unless allowInsecureHTTP is set.
+func CheckTransportSecurity(address string, allowInsecureHTTP bool) error {
+	u, err := url.Parse(address)
+	if err != nil {
+		return fmt.Errorf("invalid Vault address %q: %w", address, err)
+	}
+
+	switch strings.ToLower(u.Scheme) {
+	case "https", "unix":
+		return nil
+	case "http":
+		if allowInsecureHTTP || IsLoopbackHost(u.Hostname()) {
+			return nil
+		}
+		return fmt.Errorf("refusing to send the Vault token over unencrypted HTTP to %s: use https, or pass --allow-insecure-http if the connection is protected by other means", u.Host)
+	default:
+		return fmt.Errorf("unsupported scheme in Vault address %q: use https://", address)
+	}
+}
+
+// IsLoopbackHost reports whether host refers to the local machine.
+func IsLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // SetEngineType defines which vault secret engine type that is being used
 func (client *Client) SetEngineType(engineType string) {
 	client.engineType = engineType
 }
 
 func (client *Client) newVaultClient(cfg ClientConfig) error {
-	config := vault.Config{Address: cfg.Address}
-
-	// Enable insecure
-	if err := config.ConfigureTLS(&vault.TLSConfig{
-		Insecure: cfg.Insecure,
-	}); err != nil {
-		return err
+	// DefaultConfig reads the standard Vault environment variables, so a CA
+	// bundle given through VAULT_CACERT etc. is honoured.
+	config := vault.DefaultConfig()
+	if config.Error != nil {
+		return fmt.Errorf("invalid Vault configuration in the environment: %w", config.Error)
 	}
 
-	vc, err := vault.NewClient(&config)
+	if cfg.Address != "" {
+		config.Address = cfg.Address
+		// VAULT_AGENT_ADDR would otherwise silently take precedence over an
+		// address the user gave explicitly, sending the token elsewhere.
+		config.AgentAddress = ""
+	}
+
+	// Values given here override the environment variables read above.
+	if err := config.ConfigureTLS(&vault.TLSConfig{
+		CACert:        cfg.CACert,
+		CAPath:        cfg.CAPath,
+		ClientCert:    cfg.ClientCert,
+		ClientKey:     cfg.ClientKey,
+		TLSServerName: cfg.TLSServerName,
+	}); err != nil {
+		return fmt.Errorf("invalid TLS configuration: %w", err)
+	}
+
+	transport, ok := config.HttpClient.Transport.(*http.Transport)
+	if !ok || transport.TLSClientConfig == nil {
+		return errors.New("unexpected HTTP transport in Vault client")
+	}
+	// Certificate verification is controlled only by cfg.Insecure, so the
+	// caller always knows (and can warn) when it is disabled.
+	transport.TLSClientConfig.InsecureSkipVerify = cfg.Insecure
+	if transport.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+		transport.TLSClientConfig.MinVersion = tls.VersionTLS12
+	}
+
+	address := config.Address
+	if config.AgentAddress != "" {
+		address = config.AgentAddress
+	}
+	if err := CheckTransportSecurity(address, cfg.AllowInsecureHTTP); err != nil {
+		return err
+	}
+	client.addr = address
+
+	vc, err := vault.NewClient(config)
 	if err != nil {
 		return err
 	}

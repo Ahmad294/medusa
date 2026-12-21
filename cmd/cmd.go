@@ -79,7 +79,13 @@ func init() {
 	rootCmd.PersistentFlags().StringP("role", "r", "", "Vault role for Kubernetes JWT authentication")
 	rootCmd.PersistentFlags().BoolP("kubernetes", "", false, "Authenticate using the Kubernetes JWT token")
 	rootCmd.PersistentFlags().StringP("kubernetes-auth-path", "", "", "Authentication mount point within Vault for Kubernetes")
-	rootCmd.PersistentFlags().BoolP("insecure", "k", false, "Allow insecure server connections when using SSL")
+	rootCmd.PersistentFlags().BoolP("insecure", "k", false, "Disable TLS certificate verification (unsafe: allows interception of the token and secrets; use --ca-cert instead)")
+	rootCmd.PersistentFlags().StringP("ca-cert", "", "", "PEM-encoded CA certificate file used to verify the Vault server (or VAULT_CACERT)")
+	rootCmd.PersistentFlags().StringP("ca-path", "", "", "Directory of PEM-encoded CA certificates used to verify the Vault server (or VAULT_CAPATH)")
+	rootCmd.PersistentFlags().StringP("client-cert", "", "", "PEM-encoded client certificate for TLS authentication (or VAULT_CLIENT_CERT)")
+	rootCmd.PersistentFlags().StringP("client-key", "", "", "PEM-encoded private key for the client certificate (or VAULT_CLIENT_KEY)")
+	rootCmd.PersistentFlags().StringP("tls-server-name", "", "", "Server name to verify in the Vault certificate (or VAULT_TLS_SERVER_NAME)")
+	rootCmd.PersistentFlags().BoolP("allow-insecure-http", "", false, "Allow plain http:// to a remote Vault server (unsafe: the token is sent unencrypted)")
 	rootCmd.PersistentFlags().StringP("namespace", "n", "", "Namespace within the Vault server (Enterprise only)")
 
 	// AutomaticEnv makes Viper load environment variables

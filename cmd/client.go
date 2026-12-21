@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -118,6 +119,16 @@ func newVaultClient(cmd *cobra.Command) (*vaultengine.Client, error) {
 	cfg.Kubernetes, _ = flags.GetBool("kubernetes")
 	cfg.Role, _ = flags.GetString("role")
 	cfg.AuthPath, _ = flags.GetString("kubernetes-auth-path")
+	cfg.CACert, _ = flags.GetString("ca-cert")
+	cfg.CAPath, _ = flags.GetString("ca-path")
+	cfg.ClientCert, _ = flags.GetString("client-cert")
+	cfg.ClientKey, _ = flags.GetString("client-key")
+	cfg.TLSServerName, _ = flags.GetString("tls-server-name")
+	cfg.AllowInsecureHTTP, _ = flags.GetBool("allow-insecure-http")
+
+	if cfg.Insecure {
+		warn(cmd, insecureTLSWarning)
+	}
 
 	client, err := vaultengine.NewClient(cfg)
 	if err != nil {
@@ -127,7 +138,27 @@ func newVaultClient(cmd *cobra.Command) (*vaultengine.Client, error) {
 	if client.BatchToken() {
 		fmt.Fprintln(cmd.ErrOrStderr(), batchLoginNote)
 	}
+
+	if w := plainHTTPWarning(client.Address()); w != "" {
+		warn(cmd, "%s", w)
+	}
+
 	return client, nil
+}
+
+const insecureTLSWarning = "TLS certificate verification is disabled (--insecure or VAULT_SKIP_VERIFY). " +
+	"Anyone on the network path can impersonate the Vault server and steal the token and secrets. " +
+	"Use --ca-cert with your CA certificate instead."
+
+// plainHTTPWarning returns a warning when the token is about to be sent
+// unencrypted to a remote server. That is only possible with
+// --allow-insecure-http; loopback addresses never leave the machine.
+func plainHTTPWarning(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || !strings.EqualFold(u.Scheme, "http") || vaultengine.IsLoopbackHost(u.Hostname()) {
+		return ""
+	}
+	return fmt.Sprintf("connecting to %s over unencrypted HTTP. The Vault token and all secrets cross the network in plaintext.", u.Host)
 }
 
 // closeVaultClient revokes a token obtained through Kubernetes login.
