@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 	"github.com/spf13/cobra"
@@ -28,7 +29,7 @@ var encryptCmd = &cobra.Command{
 			return err
 		}
 
-		encrypted, err := encryptWithFlags(cmd, data)
+		encrypted, err := encryptWithFlags(cmd, data, "file "+filepath.Base(file))
 		if err != nil {
 			return err
 		}

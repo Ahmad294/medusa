@@ -78,7 +78,7 @@ var exportCmd = &cobra.Command{
 		}
 
 		if doEncrypt {
-			encrypted, err := encryptWithFlags(cmd, data)
+			encrypted, err := encryptWithFlags(cmd, data, vaultSource(client.Address(), engine, path))
 			if err != nil {
 				return err
 			}

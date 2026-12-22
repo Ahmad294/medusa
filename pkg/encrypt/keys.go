@@ -134,6 +134,8 @@ func LoadPrivateKey(path string, minBits int) (*rsa.PrivateKey, error) {
 		if priv, err = x509.ParsePKCS1PrivateKey(block.Bytes); err != nil {
 			return nil, fmt.Errorf("unable to parse private key %s: %w", path, err)
 		}
+	case "ENCRYPTED PRIVATE KEY":
+		return nil, fmt.Errorf("%s is password-protected, which is not supported; decrypt it first, for example: openssl pkey -in %s -out <new path>", path, path)
 	default:
 		return nil, fmt.Errorf("%s contains a %q block, expected a private key", path, block.Type)
 	}
