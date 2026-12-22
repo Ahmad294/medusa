@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"runtime"
 	"strings"
 	"sync"
 
@@ -91,20 +90,6 @@ func readTokenFile(cmd *cobra.Command, path string) (string, error) {
 	}
 
 	return token, nil
-}
-
-// isAccessibleByOthers reports whether a file can be read or written by users
-// other than its owner. It always reports false on Windows, where access is
-// controlled by ACLs rather than permission bits.
-func isAccessibleByOthers(path string) (bool, error) {
-	if runtime.GOOS == "windows" {
-		return false, nil
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return false, err
-	}
-	return info.Mode().Perm()&0o077 != 0, nil
 }
 
 // newVaultClient builds a Vault client from the global connection flags.

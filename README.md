@@ -313,7 +313,7 @@ Exchange the public keys over a channel that guarantees their authenticity, and 
 Medusa uses only FIPS-approved algorithms. To run them in Go's validated FIPS 140-3 cryptographic module, build with `GOFIPS140=latest` (or a specific module version) and run with `GODEBUG=fips140=on`. Check the current CMVP certificate status of the Go Cryptographic Module before relying on it for compliance.
 
 ## Help
-To test out `medusa` on your laptop, `scripts/start-vault.sh` starts a local Vault dev server with TLS on `127.0.0.1` and prints how to point Medusa at its CA certificate.
+To test out `medusa` on your laptop, `scripts/start-vault.sh` starts a local Vault dev server with TLS on `127.0.0.1` and writes `~/.medusa/config.yaml` with its address, CA certificate and a random root token. An existing config file is backed up first.
 
 ```
 Usage:

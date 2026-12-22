@@ -344,7 +344,9 @@ func TestTLSSettingsFromConfigFile(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
 	config := filepath.Join(t.TempDir(), "config.yaml")
-	os.WriteFile(config, []byte("VAULT_CACERT: /etc/medusa/ca.pem\nVAULT_TLS_SERVER_NAME: vault.internal\n"), 0o600)
+	if err := os.WriteFile(config, []byte("VAULT_CACERT: /etc/medusa/ca.pem\nVAULT_TLS_SERVER_NAME: vault.internal\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	viper.SetConfigFile(config)
 	if err := viper.ReadInConfig(); err != nil {
 		t.Fatal(err)

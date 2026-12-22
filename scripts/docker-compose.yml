@@ -1,4 +1,3 @@
-version: "3.8"
 services:
   vault:
     image: hashicorp/vault:1.18.5
@@ -13,8 +12,6 @@ services:
       VAULT_TOKEN: "$VAULT_TOKEN"
     cap_add:
       - IPC_LOCK
-    volumes:
-      - /tmp/vault/data:/data
     healthcheck:
       retries: 5
     command: server -dev -dev-root-token-id="$VAULT_TOKEN"

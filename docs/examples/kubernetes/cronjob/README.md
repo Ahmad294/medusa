@@ -20,8 +20,11 @@ vault write auth/kubernetes/role/medusa-backup \
     bound_service_account_names=medusa \
     bound_service_account_namespaces=<namespace> \
     token_policies=medusa-backup \
+    token_type=service \
     token_ttl=10m
 ```
+
+`token_type=service` matters: Medusa revokes its token when the job ends, but batch tokens cannot be revoked and stay valid until their TTL expires.
 
 ## Prepare keys
 Generate the key pairs as described in the [README](../../../README.md#key-generation). The cluster only needs the **recipient's public key** and the **signing private key**. The recipient's private key stays offline with whoever restores backups.
@@ -61,9 +64,11 @@ If your Kubernetes auth mount point is not `kubernetes`, for example because one
 ## Restore
 On a trusted machine that holds the recipient's private key:
 ```bash
-./medusa import secret/A backup.json --decrypt \
+./medusa import secret backup.json --decrypt \
     --private-key private-key.pem --verify-key signing-public-key.pem
 ```
+
+The import target is the **parent** of the exported path (`secret`, not `secret/A`), because the export keeps the last path segment as the top-level key. Importing into `secret/A` would recreate everything under `secret/A/A/...`.
 
 ## Cleanup
 ```bash

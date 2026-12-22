@@ -31,6 +31,7 @@ Medusa copies secrets between Vault (or OpenBao) instances and files. It protect
 - On Windows, file permission bits are not enforced. Protect output directories with ACLs.
 - Files written by upstream Medusa (format version 1) are unsigned. They are only accepted with `--allow-legacy-unsigned`.
 - `delete` permanently removes all versions and metadata of kv2 secrets.
+- Batch tokens cannot be revoked. If the Kubernetes auth role issues batch tokens, the token Medusa obtains stays valid until its TTL expires, even after the job ends. Set `token_type=service` on the role.
 
 ## Verifying a release
 Replace `<owner>` with the GitHub owner of this repository.
