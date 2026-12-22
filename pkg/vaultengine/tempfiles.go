@@ -31,7 +31,7 @@ func RemovePendingTempFiles() {
 	pendingTempFiles.Lock()
 	defer pendingTempFiles.Unlock()
 	for name := range pendingTempFiles.names {
-		os.Remove(name)
+		_ = os.Remove(name) // best effort: the process is exiting
 		delete(pendingTempFiles.names, name)
 	}
 }
