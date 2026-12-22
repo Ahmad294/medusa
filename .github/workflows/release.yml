@@ -11,6 +11,9 @@ permissions:
 jobs:
   goreleaser:
     runs-on: ubuntu-24.04
+    # Requires approval: the "release" environment must have required
+    # reviewers configured in the repository settings.
+    environment: release
     permissions:
       contents: write      # create the GitHub release
       id-token: write      # keyless cosign signing and provenance

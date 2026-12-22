@@ -20,6 +20,13 @@ builds:
       - arm64
       - amd64
 
+archives:
+  - formats: [tar.gz]
+    # Windows users expect zip files.
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256

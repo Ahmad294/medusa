@@ -38,7 +38,7 @@ func (client *Client) SecretRead(path string) map[string]interface{} {
 		// no active version of the secret
 		metadata := secret.Data["metadata"].(map[string]interface{})
 		if metadata["destroyed"] == true ||
-		   metadata["deleted"] != "" {
+			metadata["deleted"] != "" {
 			return nil
 		} else {
 			// Never log the secret data itself, only where it came from.

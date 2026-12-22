@@ -36,6 +36,9 @@ jobs:
     - name: Vet
       run: go vet ./...
 
+    - name: Check formatting (gofmt)
+      run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
     - name: Vulnerability scan (govulncheck)
       run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
@@ -47,6 +50,11 @@ jobs:
 
     - name: Test
       run: go test -race ./...
+
+    - name: Test in FIPS 140-3 only mode
+      run: go test ./...
+      env:
+        GODEBUG: fips140=only
 
     - name: Start Vault container
       run: docker compose -f scripts/docker-compose.yml up -d
@@ -79,6 +87,30 @@ jobs:
       run: ./medusa version
 
     - name: Get secret
-      run: "curl -sf -H \"X-Vault-Token: $VAULT_TOKEN\" $VAULT_ADDR/v1/secret/data/A/B/C/D/Db"
+      run: |
+        curl -sf -H "X-Vault-Token: $VAULT_TOKEN" "$VAULT_ADDR/v1/secret/data/A/B/C/D/Db"
     - name: Get secret from decrypted
-      run: "curl -sf -H \"X-Vault-Token: $VAULT_TOKEN\" $VAULT_ADDR/v1/secret/data/decrypted/A/B/C/D/Db"
+      run: |
+        curl -sf -H "X-Vault-Token: $VAULT_TOKEN" "$VAULT_ADDR/v1/secret/data/decrypted/A/B/C/D/Db"
+
+  docker:
+    # Builds the release image on every pull request so Dockerfile breakage
+    # is caught before a tag. Nothing is pushed and no secrets are used.
+    name: Docker build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Build image (no push)
+      run: docker build --build-arg VERSION=ci -t medusa:ci .
+
+    - name: Smoke test image
+      run: |
+        docker run --rm medusa:ci version
+        test "$(docker image inspect --format '{{.Config.User}}' medusa:ci)" = "65532:65532"
