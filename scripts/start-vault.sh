@@ -41,7 +41,7 @@ sleep 5
 
 docker run --rm --network=container:vault --cap-add IPC_LOCK \
   -v "$CA_CERT:/ca.crt:ro" -e VAULT_ADDR=https://127.0.0.1:8201 -e VAULT_CACERT=/ca.crt \
-  hashicorp/vault:latest vault status
+  hashicorp/vault:1.18.5 vault status
 
 # .env for docker compose style tooling; owner-only because of umask 077.
 echo "Generating .env file"
