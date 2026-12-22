@@ -19,6 +19,9 @@ func newTokenTestCmd(t *testing.T, args ...string) (*cobra.Command, *bytes.Buffe
 	viper.Reset()
 	viper.AutomaticEnv()
 	t.Cleanup(viper.Reset)
+	// Start without a token in the environment (CI sets VAULT_TOKEN), so
+	// each test sees only the token sources it sets up itself.
+	t.Setenv("VAULT_TOKEN", "")
 
 	cmd := &cobra.Command{Use: "test"}
 	cmd.Flags().String("token", "", "")
@@ -143,9 +146,9 @@ func TestWorldReadableConfigWithTokenWarns(t *testing.T) {
 }
 
 func TestTokenFileTakesPrecedenceOverEnvironment(t *testing.T) {
-	t.Setenv("VAULT_TOKEN", "s.envtoken")
 	path := writeFile(t, "s.filetoken", 0o600)
 	cmd, _ := newTokenTestCmd(t, "--token-file="+path)
+	t.Setenv("VAULT_TOKEN", "s.envtoken")
 
 	if err := resolveToken(cmd); err != nil {
 		t.Fatal(err)
