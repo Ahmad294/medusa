@@ -46,7 +46,9 @@ type ClientConfig struct {
 
 // Client describes a connection to a Vault instance.
 type Client struct {
-	addr       string
+	addr string
+	// proxy is the HTTP proxy requests to addr go through, or nil.
+	proxy      *url.URL
 	namespace  string
 	engine     string
 	engineType string
@@ -142,10 +144,20 @@ func (client *Client) Address() string {
 	return client.addr
 }
 
+// Proxy returns the HTTP proxy that requests to Address go through, or nil
+// when they go directly. The URL may hold proxy credentials: print only its
+// Host.
+func (client *Client) Proxy() *url.URL {
+	return client.proxy
+}
+
 // CheckTransportSecurity refuses addresses that would send the Vault token
 // over the network unencrypted: http:// to anything other than the local
-// machine, unless allowInsecureHTTP is set.
-func CheckTransportSecurity(address string, allowInsecureHTTP bool) error {
+// machine, unless allowInsecureHTTP is set. proxy is the HTTP proxy the
+// request goes through, or nil. A plain-HTTP request through a proxy that is
+// not on the local machine leaves the machine even when the Vault address is
+// a loopback address, so it is refused too.
+func CheckTransportSecurity(address string, proxy *url.URL, allowInsecureHTTP bool) error {
 	u, err := url.Parse(address)
 	if err != nil {
 		return fmt.Errorf("invalid Vault address %q: %w", address, err)
@@ -153,15 +165,28 @@ func CheckTransportSecurity(address string, allowInsecureHTTP bool) error {
 
 	switch strings.ToLower(u.Scheme) {
 	case "https", "unix":
+		// Through a proxy, https is tunnelled with CONNECT and still
+		// verified end to end.
 		return nil
 	case "http":
-		if allowInsecureHTTP || IsLoopbackHost(u.Hostname()) {
+		if allowInsecureHTTP {
+			return nil
+		}
+		if IsRemoteProxy(proxy) {
+			return fmt.Errorf("refusing to send the Vault token over unencrypted HTTP through proxy %s: use https, or pass --allow-insecure-http if the connection is protected by other means", proxy.Host)
+		}
+		if IsLoopbackHost(u.Hostname()) {
 			return nil
 		}
 		return fmt.Errorf("refusing to send the Vault token over unencrypted HTTP to %s: use https, or pass --allow-insecure-http if the connection is protected by other means", u.Host)
 	default:
 		return fmt.Errorf("unsupported scheme in Vault address %q: use https://", address)
 	}
+}
+
+// IsRemoteProxy reports whether proxy is set and not on the local machine.
+func IsRemoteProxy(proxy *url.URL) bool {
+	return proxy != nil && !IsLoopbackHost(proxy.Hostname())
 }
 
 // IsLoopbackHost reports whether host refers to the local machine.
@@ -219,10 +244,25 @@ func (client *Client) newVaultClient(cfg ClientConfig) error {
 	if config.AgentAddress != "" {
 		address = config.AgentAddress
 	}
-	if err := CheckTransportSecurity(address, cfg.AllowInsecureHTTP); err != nil {
+
+	// VAULT_PROXY_ADDR and VAULT_HTTP_PROXY route every request through the
+	// proxy, loopback addresses included, so ask the transport which proxy
+	// this address will really use.
+	target, err := url.Parse(address)
+	if err != nil {
+		return fmt.Errorf("invalid Vault address %q: %w", address, err)
+	}
+	var proxy *url.URL
+	if transport.Proxy != nil {
+		if proxy, err = transport.Proxy(&http.Request{URL: target}); err != nil {
+			return fmt.Errorf("invalid proxy configuration: %w", err)
+		}
+	}
+	if err := CheckTransportSecurity(address, proxy, cfg.AllowInsecureHTTP); err != nil {
 		return err
 	}
 	client.addr = address
+	client.proxy = proxy
 
 	vc, err := vault.NewClient(config)
 	if err != nil {

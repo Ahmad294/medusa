@@ -139,7 +139,7 @@ func newVaultClient(cmd *cobra.Command) (*vaultengine.Client, error) {
 		fmt.Fprintln(cmd.ErrOrStderr(), batchLoginNote)
 	}
 
-	if w := plainHTTPWarning(client.Address()); w != "" {
+	if w := plainHTTPWarning(client.Address(), client.Proxy()); w != "" {
 		warn(cmd, "%s", w)
 	}
 
@@ -151,14 +151,23 @@ const insecureTLSWarning = "TLS certificate verification is disabled (--insecure
 	"Use --ca-cert with your CA certificate instead."
 
 // plainHTTPWarning returns a warning when the token is about to be sent
-// unencrypted to a remote server. That is only possible with
-// --allow-insecure-http; loopback addresses never leave the machine.
-func plainHTTPWarning(address string) string {
+// unencrypted off the machine: to a remote server, or through a remote proxy
+// (proxy may be nil). That is only possible with --allow-insecure-http.
+func plainHTTPWarning(address string, proxy *url.URL) string {
 	u, err := url.Parse(address)
-	if err != nil || !strings.EqualFold(u.Scheme, "http") || vaultengine.IsLoopbackHost(u.Hostname()) {
+	if err != nil || !strings.EqualFold(u.Scheme, "http") {
 		return ""
 	}
-	return fmt.Sprintf("connecting to %s over unencrypted HTTP. The Vault token and all secrets cross the network in plaintext.", u.Host)
+	remoteProxy := vaultengine.IsRemoteProxy(proxy)
+	if !remoteProxy && vaultengine.IsLoopbackHost(u.Hostname()) {
+		return ""
+	}
+	via := ""
+	if remoteProxy {
+		// Host only: the proxy URL may contain credentials.
+		via = " through proxy " + proxy.Host
+	}
+	return fmt.Sprintf("connecting to %s%s over unencrypted HTTP. The Vault token and all secrets cross the network in plaintext.", u.Host, via)
 }
 
 // closeVaultClient revokes a token obtained through Kubernetes login.

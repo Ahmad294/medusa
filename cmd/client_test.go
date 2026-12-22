@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"os"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -253,12 +254,55 @@ func TestNewVaultClientRegistersForCleanup(t *testing.T) {
 }
 
 func TestPlainHTTPWarning(t *testing.T) {
-	if w := plainHTTPWarning("http://vault.example.com:8200"); !strings.Contains(w, "unencrypted HTTP") {
+	if w := plainHTTPWarning("http://vault.example.com:8200", nil); !strings.Contains(w, "unencrypted HTTP") {
 		t.Fatalf("expected a warning for remote plain HTTP, got %q", w)
 	}
 	for _, addr := range []string{"https://vault.example.com", "http://127.0.0.1:8200", "http://localhost:8200"} {
-		if w := plainHTTPWarning(addr); w != "" {
+		if w := plainHTTPWarning(addr, nil); w != "" {
 			t.Fatalf("unexpected warning for %s: %q", addr, w)
+		}
+	}
+
+	remote, _ := url.Parse("http://user:proxypass@proxy.example.com:3128")
+	w := plainHTTPWarning("http://127.0.0.1:8200", remote)
+	if !strings.Contains(w, "through proxy proxy.example.com:3128") {
+		t.Fatalf("expected a warning for plain HTTP through a remote proxy, got %q", w)
+	}
+	if strings.Contains(w, "proxypass") {
+		t.Fatalf("warning leaks the proxy password: %q", w)
+	}
+	local, _ := url.Parse("http://127.0.0.1:3128")
+	if w := plainHTTPWarning("http://127.0.0.1:8200", local); w != "" {
+		t.Fatalf("unexpected warning for a loopback proxy: %q", w)
+	}
+	if w := plainHTTPWarning("https://vault.example.com", remote); w != "" {
+		t.Fatalf("unexpected warning for https through a proxy: %q", w)
+	}
+}
+
+func TestPlainHTTPThroughRemoteProxyWarns(t *testing.T) {
+	t.Cleanup(func() { registerClient(nil) })
+	t.Setenv("VAULT_HTTP_PROXY", "")
+	t.Setenv("VAULT_PROXY_ADDR", "http://user:proxypass@proxy.invalid:3128")
+
+	cmd := &cobra.Command{Use: "test"}
+	cmd.Flags().String("address", "http://127.0.0.1:8200", "")
+	cmd.Flags().String("token", "s.secrettoken", "")
+	cmd.Flags().Bool("allow-insecure-http", true, "")
+	var stderr bytes.Buffer
+	cmd.SetErr(&stderr)
+
+	client, err := newVaultClient(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeVaultClient(cmd, client)
+	if !strings.Contains(stderr.String(), "through proxy proxy.invalid:3128 over unencrypted HTTP") {
+		t.Fatalf("expected a plain-HTTP proxy warning, got %q", stderr.String())
+	}
+	for _, secret := range []string{"proxypass", "s.secrettoken"} {
+		if strings.Contains(stderr.String(), secret) {
+			t.Fatalf("warning leaks %q: %q", secret, stderr.String())
 		}
 	}
 }
