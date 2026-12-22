@@ -35,15 +35,18 @@ func Import(byteValue []byte) (parsedYaml ParsedYaml, err error) {
 	return parsedYaml, nil
 }
 
-// quotedValue matches the backtick-quoted value excerpts the yaml library
-// includes in its type errors, for example: cannot unmarshal !!str `hunter2`.
-var quotedValue = regexp.MustCompile("`[^`]*`")
+// yamlLine extracts the line number from a yaml parse error.
+var yamlLine = regexp.MustCompile(`line (\d+)`)
 
-// redactYAMLError removes value excerpts from a yaml parse error. The import
-// data contains secrets, and the error is printed to the terminal or to logs,
-// so only the structural part of the message (line numbers, types) is kept.
+// redactYAMLError replaces a yaml parse error with a message that keeps only
+// the line number. The import data contains secrets and the yaml library
+// quotes parts of it in many different formats (backtick excerpts, Go
+// syntax dumps of maps and lists), so an allow-list is the only safe option.
 func redactYAMLError(err error) error {
-	return errors.New(quotedValue.ReplaceAllString(err.Error(), "`<redacted>`"))
+	if m := yamlLine.FindStringSubmatch(err.Error()); m != nil {
+		return fmt.Errorf("invalid YAML/JSON import data near line %s (details withheld: they may contain secret values)", m[1])
+	}
+	return errors.New("invalid YAML/JSON import data (details withheld: they may contain secret values)")
 }
 
 func parseYaml(rawYaml RawYaml, parsedYaml *ParsedYaml, path string) {

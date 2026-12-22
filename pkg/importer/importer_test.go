@@ -41,13 +41,27 @@ func TestImport(t *testing.T) {
 }
 
 func TestImportErrorDoesNotLeakValues(t *testing.T) {
-	// A scalar at the top level is not a valid import document; the yaml
-	// library quotes the value in its error message.
-	_, err := Import([]byte("hunter2"))
-	if err == nil {
-		t.Fatal("expected an error")
+	cases := map[string]string{
+		"top-level scalar":     "SECRETVALUE-hunter2",
+		"map as key":           "? {password: SECRETVALUE}\n: x\n",
+		"sequence as key":      "? [SECRETVALUE]\n: x\n",
+		"backtick short value": "SEC`RET",
+		"backtick long value":  "SECRET`VALUE-hunter2-long",
+		"truncated JSON":       `{"password": "SECRETVALUE-hunter2"`,
+		"tab indentation":      "a:\n\tpassword: SECRETVALUE-hunter2\n",
 	}
-	if strings.Contains(err.Error(), "hunter") {
-		t.Fatalf("import error leaks the value: %q", err)
+	for name, input := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Import([]byte(input))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			t.Logf("error: %s", err)
+			for _, leak := range []string{"SECRET", "CRET", "hunter", "SEC"} {
+				if strings.Contains(err.Error(), leak) {
+					t.Fatalf("import error leaks %q: %s", leak, err)
+				}
+			}
+		})
 	}
 }
