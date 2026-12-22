@@ -97,9 +97,17 @@ var importCmd = &cobra.Command{
 			targets[path] = value
 		}
 
-		// Write the parsed yaml to Vault using the Vault engine
+		// Write the parsed yaml to Vault using the Vault engine. A failed
+		// write does not stop the others, but makes the import fail, so a
+		// partial migration is never reported as a success.
+		failed := 0
 		for path, value := range targets {
-			client.SecretWrite(path, value)
+			if err := client.SecretWrite(path, value); err != nil {
+				failed++
+			}
+		}
+		if failed > 0 {
+			return fmt.Errorf("%d of %d secrets failed to import", failed, len(targets))
 		}
 
 		return nil

@@ -38,6 +38,8 @@ func TestValidateSecretPath(t *testing.T) {
 	invalid := []string{
 		"..", "app/..", "app/../../sys/policy/evil", "./app", "app/./db",
 		"app//db", "app/\x00db", "app/db\n", "../",
+		// Invisible formatting characters (Unicode category Cf).
+		"app/\u202edb", "app/d\u200bb", "\ufeffapp", "app/\u2066x\u2069", "app/\u00adx",
 	}
 	for _, p := range valid {
 		if err := ValidateSecretPath(p); err != nil {
@@ -117,5 +119,40 @@ func TestSecretDeleteRefusesPathTraversal(t *testing.T) {
 	}
 	if got := requests(); len(got) != 0 {
 		t.Fatalf("traversal path reached Vault: %+v", got)
+	}
+}
+
+func TestSecretWriteReturnsVaultErrors(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"errors":["1 error occurred:\n\t* permission denied\n\n"]}`))
+	})
+
+	err := client.SecretWrite("app/db", map[string]interface{}{"password": "hunter2"})
+	if err == nil {
+		t.Fatal("expected a denied write to return an error")
+	}
+	if !strings.Contains(err.Error(), "app/db") || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("expected the error to name the path and the cause, got %v", err)
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("error leaks the secret value: %v", err)
+	}
+}
+
+func TestSecretWriteReturnsValidationErrors(t *testing.T) {
+	client, requests := newRecordingClient(t, "kv2")
+	if err := client.SecretWrite("app/../x", map[string]interface{}{"k": "v"}); err == nil {
+		t.Fatal("invalid path: expected an error")
+	}
+	if err := client.SecretWrite("app/db", map[string]interface{}{"json-object": "not json"}); err == nil {
+		t.Fatal("invalid json-object: expected an error")
+	}
+	if err := client.SecretWrite("app/db", map[string]interface{}{"k": "v"}); err != nil {
+		t.Fatalf("valid write: %v", err)
+	}
+	if got := requests(); len(got) != 1 {
+		t.Fatalf("expected only the valid write to reach Vault, got %+v", got)
 	}
 }

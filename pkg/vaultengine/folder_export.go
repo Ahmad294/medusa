@@ -58,7 +58,10 @@ func (client *Client) PathReader(parentFolder *Folder, path string) error {
 
 	for _, key := range folder {
 		strKey := fmt.Sprintf("%v", key)
-		newPath := path + strKey
+		newPath, err := childPath(path, strKey)
+		if err != nil {
+			return err
+		}
 
 		if IsFolder(strKey) {
 			subFolder := make(Folder)

@@ -8,11 +8,13 @@ import (
 	"strings"
 )
 
-// SecretWrite is used for writing data to a Vault instance
-func (client *Client) SecretWrite(path string, data map[string]interface{}) {
+// SecretWrite writes one secret to Vault. It prints the outcome and returns
+// an error when the secret was not written. Messages never include secret
+// values.
+func (client *Client) SecretWrite(path string, data map[string]interface{}) error {
 	if err := ValidateSecretPath(path); err != nil {
 		fmt.Printf("Error while writing secret. %s\n", err)
-		return
+		return err
 	}
 
 	infix := "/data/"
@@ -31,7 +33,7 @@ func (client *Client) SecretWrite(path string, data map[string]interface{}) {
 		obj, err := parseJSONObject(jsonVal)
 		if err != nil {
 			fmt.Printf("Error while writing secret to path [%s]. %s\n", path, err)
-			return
+			return fmt.Errorf("secret path [%s]: %w", path, err)
 		}
 		secretData = obj
 	}
@@ -42,12 +44,14 @@ func (client *Client) SecretWrite(path string, data map[string]interface{}) {
 		finalData = map[string]interface{}{"data": secretData}
 	}
 
+	// Vault API errors do not echo the request body, so they are safe to show.
 	_, err := client.vc.Logical().Write(finalPath, finalData)
 	if err != nil {
 		fmt.Printf("Error while writing secret. %s\n", err)
-	} else {
-		fmt.Printf("Secret successfully written to Vault [%s] using path [%s]\n", client.addr, path)
+		return fmt.Errorf("unable to write secret path [%s]: %w", path, err)
 	}
+	fmt.Printf("Secret successfully written to Vault [%s] using path [%s]\n", client.addr, path)
+	return nil
 }
 
 // parseJSONObject parses the value of a "json-object" entry. It must be a
