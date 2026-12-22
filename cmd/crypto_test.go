@@ -299,6 +299,9 @@ func TestVaultSourceDropsCredentials(t *testing.T) {
 		{"https://vault.example.com:8200", "secret", "app/", "vault https://vault.example.com:8200/secret/app/"},
 		{"https://user:pass@vault.example.com:8200/", "secret/", "", "vault https://vault.example.com:8200/secret/"},
 		{"http://127.0.0.1:8200", "", "kv1/app/", "vault http://127.0.0.1:8200/kv1/app/"},
+		// The root of a mount comes back from MountpathSplitPrefix as "/".
+		{"http://127.0.0.1:8200", "secret", "/", "vault http://127.0.0.1:8200/secret/"},
+		{"http://127.0.0.1:8200", "secret", "/app/", "vault http://127.0.0.1:8200/secret/app/"},
 	}
 	for _, c := range cases {
 		if got := vaultSource(c.address, c.mount, c.path); got != c.want {

@@ -36,7 +36,7 @@ func vaultSource(address, mount, path string) string {
 		u.User = nil
 		address = u.String()
 	}
-	location := strings.TrimPrefix(strings.TrimSuffix(mount, "/")+"/"+path, "/")
+	location := strings.TrimPrefix(strings.Trim(mount, "/")+"/"+strings.TrimPrefix(path, "/"), "/")
 	return "vault " + strings.TrimSuffix(address, "/") + "/" + location
 }
 
