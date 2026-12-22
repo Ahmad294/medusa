@@ -2,8 +2,8 @@ package cmd
 
 import (
 	"bytes"
-	"os"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
