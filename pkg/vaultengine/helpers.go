@@ -2,10 +2,13 @@ package vaultengine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"gopkg.in/yaml.v2"
@@ -42,14 +45,28 @@ func ConvertToJSON(folder Folder) ([]byte, error) {
 // The data is written to a temporary file in the same directory, flushed to
 // disk and then renamed over the destination. This means:
 //   - the destination never exists with partial content or loose permissions,
-//   - an existing file is replaced with a new 0600 file, so its old
+//   - an existing regular file is replaced with a new 0600 file, so its old
 //     permissions are not inherited,
-//   - a symlink at the destination is replaced, not followed, so it cannot
-//     redirect the secrets to another location.
+//   - a destination that exists but is not a regular file (symlink, device
+//     such as /dev/null or /dev/stdout, named pipe, socket, directory) is
+//     refused, so the secrets can neither be redirected nor replace it,
+//   - on Linux and macOS the directory is synced after the rename, so the
+//     new file survives a crash.
+//
+// Temporary files are registered while in flight, so RemovePendingTempFiles
+// can delete them if the process is interrupted.
 //
 // On Windows the permission bits only control the read-only attribute; access
 // is governed by the ACLs of the target directory.
 func WriteToFile(file string, data []byte) (err error) {
+	if fi, statErr := os.Lstat(file); statErr == nil {
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("refusing to write to %s: not a regular file; omit --output to print to stdout", file)
+		}
+	} else if !errors.Is(statErr, fs.ErrNotExist) {
+		return fmt.Errorf("unable to check output file %s: %w", file, statErr)
+	}
+
 	dir := filepath.Dir(file)
 
 	tmp, err := os.CreateTemp(dir, ".medusa-*.tmp")
@@ -57,6 +74,7 @@ func WriteToFile(file string, data []byte) (err error) {
 		return fmt.Errorf("unable to create output file in %s: %w", dir, err)
 	}
 	tmpName := tmp.Name()
+	trackTempFile(tmpName)
 
 	// Remove the temporary file on any failure.
 	defer func() {
@@ -64,6 +82,7 @@ func WriteToFile(file string, data []byte) (err error) {
 			tmp.Close()
 			os.Remove(tmpName)
 		}
+		untrackTempFile(tmpName)
 	}()
 
 	// os.CreateTemp already uses 0600; set it explicitly to be independent of
@@ -83,8 +102,25 @@ func WriteToFile(file string, data []byte) (err error) {
 	if err = os.Rename(tmpName, file); err != nil {
 		return fmt.Errorf("unable to move output file into place: %w", err)
 	}
+	if err = syncDir(dir); err != nil {
+		return fmt.Errorf("unable to flush output directory %s: %w", dir, err)
+	}
 
 	return nil
+}
+
+// syncDir flushes a directory entry change, such as a rename, to disk.
+// Windows cannot open a directory this way, so it is skipped there.
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 // PathSplitPrefix will split the first part of a string into it's own variable

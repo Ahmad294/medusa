@@ -52,7 +52,7 @@ func TestWriteToFileReplacesLoosePermissions(t *testing.T) {
 	}
 }
 
-func TestWriteToFileDoesNotFollowSymlink(t *testing.T) {
+func TestWriteToFileRefusesSymlink(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "elsewhere.txt")
 	link := filepath.Join(dir, "export.yaml")
@@ -63,8 +63,8 @@ func TestWriteToFileDoesNotFollowSymlink(t *testing.T) {
 		t.Skipf("cannot create symlinks here: %v", err)
 	}
 
-	if err := WriteToFile(link, []byte("secret")); err != nil {
-		t.Fatal(err)
+	if err := WriteToFile(link, []byte("secret")); err == nil {
+		t.Fatal("expected writing through a symlink to be refused")
 	}
 
 	got, _ := os.ReadFile(target)
@@ -75,8 +75,68 @@ func TestWriteToFileDoesNotFollowSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		t.Fatal("destination is still a symlink")
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("symlink was replaced")
+	}
+	assertNoTempFiles(t, dir)
+}
+
+func TestWriteToFileRefusesDirectory(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "export.yaml")
+	if err := os.Mkdir(dest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := WriteToFile(dest, []byte("secret")); err == nil {
+		t.Fatal("expected writing to a directory to be refused")
+	}
+	if info, err := os.Stat(dest); err != nil || !info.IsDir() {
+		t.Fatal("directory was replaced")
+	}
+	assertNoTempFiles(t, dir)
+}
+
+func TestWriteToFileClearsPendingTempFiles(t *testing.T) {
+	if err := WriteToFile(filepath.Join(t.TempDir(), "export.yaml"), []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	pendingTempFiles.Lock()
+	n := len(pendingTempFiles.names)
+	pendingTempFiles.Unlock()
+	if n != 0 {
+		t.Fatalf("%d temp files still registered after a successful write", n)
+	}
+}
+
+func TestRemovePendingTempFiles(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), ".medusa-*.tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("plaintext secret")
+	f.Close()
+	trackTempFile(f.Name())
+
+	RemovePendingTempFiles()
+
+	if _, err := os.Stat(f.Name()); !os.IsNotExist(err) {
+		t.Fatalf("temp file still exists: %v", err)
+	}
+	pendingTempFiles.Lock()
+	n := len(pendingTempFiles.names)
+	pendingTempFiles.Unlock()
+	if n != 0 {
+		t.Fatalf("%d temp files still registered", n)
+	}
+}
+
+// assertNoTempFiles fails if dir contains a leftover .medusa-*.tmp file.
+func assertNoTempFiles(t *testing.T, dir string) {
+	t.Helper()
+	matches, _ := filepath.Glob(filepath.Join(dir, ".medusa-*.tmp"))
+	if len(matches) != 0 {
+		t.Fatalf("temporary files left behind: %v", matches)
 	}
 }
 
