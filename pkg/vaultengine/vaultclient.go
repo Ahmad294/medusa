@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 
 	vault "github.com/hashicorp/vault/api"
 	auth "github.com/hashicorp/vault/api/auth/kubernetes"
@@ -30,10 +31,16 @@ type Client struct {
 	namespace  string
 	engine     string
 	engineType string
+	// mu guards loggedIn: Close may be called from a signal handler while
+	// the command's own deferred Close runs.
+	mu sync.Mutex
 	// loggedIn is true when the token was obtained by Medusa itself through
 	// Kubernetes login, and must therefore be revoked by Close.
 	loggedIn bool
-	vc       *vault.Client
+	// batchToken is true when Kubernetes login returned a batch token, which
+	// Vault cannot revoke; it expires after its TTL.
+	batchToken bool
+	vc         *vault.Client
 }
 
 // NewClient creates a Vault client and, if requested, logs in with the
@@ -53,13 +60,22 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 
 // Close revokes the token obtained through Kubernetes login so that it does
 // not stay valid after Medusa exits. Tokens supplied by the user are left
-// untouched. It is safe to call Close more than once.
+// untouched, and so are batch tokens, which Vault cannot revoke. It is safe
+// to call Close more than once, also concurrently.
 func (client *Client) Close() error {
+	client.mu.Lock()
+	defer client.mu.Unlock()
 	if !client.loggedIn {
 		return nil
 	}
 	client.loggedIn = false
 	return client.vc.Auth().Token().RevokeSelf("")
+}
+
+// BatchToken reports whether Kubernetes login returned a batch token. Batch
+// tokens cannot be revoked, so Close leaves them to expire after their TTL.
+func (client *Client) BatchToken() bool {
+	return client.batchToken
 }
 
 // UseEngine defines which engine the Vault client will use
@@ -157,7 +173,13 @@ func (client *Client) newVaultClient(cfg ClientConfig) error {
 			return errors.New("kubernetes login returned no token")
 		}
 		client.vc.SetToken(authInfo.Auth.ClientToken)
-		client.loggedIn = true
+		// Batch tokens have no accessor and cannot be revoked: Vault answers
+		// revoke-self with HTTP 400 "batch tokens cannot be revoked".
+		if authInfo.Auth.Accessor == "" {
+			client.batchToken = true
+		} else {
+			client.loggedIn = true
+		}
 	}
 
 	return nil

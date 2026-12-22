@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 	"github.com/spf13/cobra"
@@ -118,12 +119,65 @@ func newVaultClient(cmd *cobra.Command) (*vaultengine.Client, error) {
 	cfg.Role, _ = flags.GetString("role")
 	cfg.AuthPath, _ = flags.GetString("kubernetes-auth-path")
 
-	return vaultengine.NewClient(cfg)
+	client, err := vaultengine.NewClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	registerClient(client)
+	if client.BatchToken() {
+		fmt.Fprintln(cmd.ErrOrStderr(), batchTokenNote)
+	}
+	return client, nil
 }
 
 // closeVaultClient revokes a token obtained through Kubernetes login.
 func closeVaultClient(cmd *cobra.Command, client *vaultengine.Client) {
+	// Close before unregistering: a Cleanup that runs meanwhile then waits
+	// for this revocation instead of exiting while it is in flight.
 	if err := client.Close(); err != nil {
-		warn(cmd, "unable to revoke the Kubernetes login token, it stays valid until it expires: %v", err)
+		warn(cmd, revokeWarning, err)
+	}
+	unregisterClient(client)
+}
+
+const (
+	revokeWarning  = "unable to revoke the Kubernetes login token, it stays valid until it expires: %v"
+	batchTokenNote = "NOTE: Kubernetes login returned a batch token; it cannot be revoked and expires after its TTL."
+)
+
+// activeClient is the Vault client of the running command. Cleanup closes it
+// when Medusa is interrupted, because deferred calls do not run on os.Exit.
+var activeClient struct {
+	sync.Mutex
+	client io.Closer
+}
+
+func registerClient(client io.Closer) {
+	activeClient.Lock()
+	defer activeClient.Unlock()
+	activeClient.client = client
+}
+
+func unregisterClient(client io.Closer) {
+	activeClient.Lock()
+	defer activeClient.Unlock()
+	if activeClient.client == client {
+		activeClient.client = nil
+	}
+}
+
+// Cleanup revokes the Kubernetes login token of the running command, if any.
+// main calls it on Ctrl+C or SIGTERM. Calling it more than once is harmless.
+func Cleanup() {
+	activeClient.Lock()
+	client := activeClient.client
+	activeClient.client = nil
+	activeClient.Unlock()
+
+	if client == nil {
+		return
+	}
+	if err := client.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "WARNING: "+revokeWarning+"\n", err)
 	}
 }

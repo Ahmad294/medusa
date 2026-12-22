@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -16,6 +17,7 @@ import (
 func newTokenTestCmd(t *testing.T, args ...string) (*cobra.Command, *bytes.Buffer) {
 	t.Helper()
 	viper.Reset()
+	viper.AutomaticEnv()
 	t.Cleanup(viper.Reset)
 
 	cmd := &cobra.Command{Use: "test"}
@@ -137,5 +139,112 @@ func TestWorldReadableConfigWithTokenWarns(t *testing.T) {
 	token, _ := cmd.Flags().GetString("token")
 	if token != "s.configtoken" {
 		t.Fatalf("unexpected token %q", token)
+	}
+}
+
+func TestTokenFileTakesPrecedenceOverEnvironment(t *testing.T) {
+	t.Setenv("VAULT_TOKEN", "s.envtoken")
+	path := writeFile(t, "s.filetoken", 0o600)
+	cmd, _ := newTokenTestCmd(t, "--token-file="+path)
+
+	if err := resolveToken(cmd); err != nil {
+		t.Fatal(err)
+	}
+	token, _ := cmd.Flags().GetString("token")
+	if token != "s.filetoken" {
+		t.Fatalf("expected the --token-file token to win over VAULT_TOKEN, got %q", token)
+	}
+}
+
+func TestWorldReadableConfigWithLowercaseTokenWarns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits are not enforced on Windows")
+	}
+	cmd, stderr := newTokenTestCmd(t)
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(config, []byte("vault_token: s.configtoken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(config, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	viper.SetConfigFile(config)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := resolveToken(cmd); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr.String(), "contains a Vault token") {
+		t.Fatalf("expected a config permissions warning, got %q", stderr.String())
+	}
+	if strings.Contains(stderr.String(), "s.configtoken") {
+		t.Fatal("warning prints the token")
+	}
+	token, _ := cmd.Flags().GetString("token")
+	if token != "s.configtoken" {
+		t.Fatalf("unexpected token %q", token)
+	}
+}
+
+// countingCloser stands in for a logged-in client. Token revocation itself is
+// tested in pkg/vaultengine (TestKubernetesLoginTokenIsRevokedOnClose).
+type countingCloser struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (c *countingCloser) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls++
+	return nil
+}
+
+func (c *countingCloser) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls
+}
+
+func TestCleanupClosesActiveClientOnce(t *testing.T) {
+	t.Cleanup(func() { registerClient(nil) })
+	closer := &countingCloser{}
+	registerClient(closer)
+
+	Cleanup()
+	if n := closer.count(); n != 1 {
+		t.Fatalf("expected Close once, got %d", n)
+	}
+	Cleanup()
+	if n := closer.count(); n != 1 {
+		t.Fatalf("second Cleanup closed again: %d calls", n)
+	}
+}
+
+func TestNewVaultClientRegistersForCleanup(t *testing.T) {
+	t.Cleanup(func() { registerClient(nil) })
+	cmd := &cobra.Command{Use: "test"}
+	cmd.Flags().String("address", "http://127.0.0.1:8200", "")
+	cmd.Flags().String("token", "s.usertoken", "")
+
+	client, err := newVaultClient(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeClient.Lock()
+	registered := activeClient.client
+	activeClient.Unlock()
+	if registered != client {
+		t.Fatal("newVaultClient did not register the client for Cleanup")
+	}
+
+	closeVaultClient(cmd, client)
+	activeClient.Lock()
+	registered = activeClient.client
+	activeClient.Unlock()
+	if registered != nil {
+		t.Fatal("closeVaultClient did not unregister the client")
 	}
 }
