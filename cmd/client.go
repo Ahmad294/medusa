@@ -125,7 +125,7 @@ func newVaultClient(cmd *cobra.Command) (*vaultengine.Client, error) {
 	}
 	registerClient(client)
 	if client.BatchToken() {
-		fmt.Fprintln(cmd.ErrOrStderr(), batchTokenNote)
+		fmt.Fprintln(cmd.ErrOrStderr(), batchLoginNote)
 	}
 	return client, nil
 }
@@ -142,7 +142,7 @@ func closeVaultClient(cmd *cobra.Command, client *vaultengine.Client) {
 
 const (
 	revokeWarning  = "unable to revoke the Kubernetes login token, it stays valid until it expires: %v"
-	batchTokenNote = "NOTE: Kubernetes login returned a batch token; it cannot be revoked and expires after its TTL."
+	batchLoginNote = "NOTE: Kubernetes login returned a batch token; it cannot be revoked and expires after its TTL."
 )
 
 // activeClient is the Vault client of the running command. Cleanup closes it
