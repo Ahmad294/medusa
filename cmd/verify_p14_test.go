@@ -28,6 +28,10 @@ func TestEncryptedFileWithoutDecrypt(t *testing.T) {
 		t.Run(command+" with --decrypt", func(t *testing.T) {
 			_, addr, token := startFakeVault(t, http.StatusOK, kv2Mount)
 			args := append([]string{command, "secret", file, "--address=" + addr, "--token-file=" + token}, decrypt...)
+			if command == "import" {
+				// The fake server already has app/db.
+				args = append(args, "--if-exists=overwrite")
+			}
 			out, err := runRoot(t, args...)
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)

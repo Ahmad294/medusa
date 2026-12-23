@@ -50,9 +50,13 @@ func TestImportErrorsAreCompact(t *testing.T) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/v1/sys/internal/ui/mounts/"):
 			w.Write([]byte(`{"data":{"path":"secret/","type":"kv","options":{"version":"2"}}}`))
-		case strings.HasSuffix(r.URL.Path, "/denied"):
+		case r.Method != http.MethodGet && strings.HasSuffix(r.URL.Path, "/denied"):
 			w.WriteHeader(http.StatusForbidden)
 			w.Write([]byte(`{"errors":["1 error occurred:\n\t* permission denied\n\n"]}`))
+		case r.Method == http.MethodGet:
+			// The existence check before writing: nothing is there yet.
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"errors":[]}`))
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -64,14 +68,15 @@ func TestImportErrorsAreCompact(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte("test-token"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	content := "denied:\n  k: secret-value-1\nbroken:\n  json-object: 'secret-value-2'\nok:\n  k: secret-value-3\n"
+	// An invalid json-object entry now refuses the whole import before any
+	// write, so only a failing write is left to list here.
+	content := "denied:\n  k: secret-value-1\nok:\n  k: secret-value-3\n"
 	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	_, err := runRoot(t, "import", "secret/app", file, "--address="+srv.URL, "--token-file="+tokenFile)
-	want := "2 of 3 secrets failed to import:\n" +
-		"  secret path [app/broken]: the json-object value is not a valid JSON object\n" +
+	want := "1 of 2 secrets failed to import (1 written):\n" +
 		"  unable to write secret path [app/denied]: HTTP 403: permission denied"
 	if err == nil || err.Error() != want {
 		t.Fatalf("unexpected error:\n%v", err)
