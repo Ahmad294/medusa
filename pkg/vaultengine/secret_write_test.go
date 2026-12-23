@@ -133,8 +133,11 @@ func TestSecretWriteReturnsVaultErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a denied write to return an error")
 	}
-	if !strings.Contains(err.Error(), "app/db") || !strings.Contains(err.Error(), "permission denied") {
+	if !strings.Contains(err.Error(), "app/db") || !strings.Contains(err.Error(), "HTTP 403: permission denied") {
 		t.Fatalf("expected the error to name the path and the cause, got %v", err)
+	}
+	if strings.Contains(err.Error(), "\n") {
+		t.Fatalf("expected a one-line error, got %q", err)
 	}
 	if strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("error leaks the secret value: %v", err)

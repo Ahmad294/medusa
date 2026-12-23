@@ -35,107 +35,59 @@ Secret successfully written to Vault instance on path [folder/A/Xa/Z]
 
 ## Exporting data
 > Get help with `./medusa export -h` and yaml is the default output format
-Medusa import will take a [vault path] with [flags]
+Medusa export will take a [vault path] with [flags]. The path can be a folder or a single secret.
 Example:
 
 ```
-./medusa export secret --format="yaml"
-A:
-  B:
-    C:
-      D:
-        Db:
-          DBa: value 1
-          DBb: value 2
-    E:
+./medusa export secret/A --format="yaml"
+medusa_export: 2
+root: A
+secrets:
+  - path: A/B/C/D
+    data:
+      Da: Yaml value
+  - path: A/B/C/D/Db
+    data:
+      DBa: value 1
+      DBb: value 2
+  - path: A/B/E
+    data:
       Ea: value 1
       Eb: value 2
-  F:
-    G:
+  - path: A/F/G
+    data:
       Ga: value1
-  Xa:
-    Z:
+  - path: A/Xa/Z
+    data:
       Za: value 1
       Zb: value 2
-folder:
-  A:
-    B:
-      C:
-        D:
-          Db:
-            DBa: value 1
-            DBb: value 2
-      E:
-        Ea: value 1
-        Eb: value 2
-    F:
-      G:
-        Ga: value1
-    Xa:
-      Z:
-        Za: value 1
-        Zb: value 2
 ```
 
-If you want to get the output in a Json format, simply add `format="json"` like this
+If you want to get the output in a Json format, simply add `--format="json"` like this
 ```
-./medusa export secret --format="json"
+./medusa export secret/A/F --format="json"
 {
-  "A": {
-    "B": {
-      "C": {
-        "D": {
-          "Db": {
-            "DBa": "value 1",
-            "DBb": "value 2"
-          }
-        }
-      },
-      "E": {
-        "Ea": "value 1",
-        "Eb": "value 2"
-      }
-    },
-    "F": {
-      "G": {
+  "medusa_export": 2,
+  "root": "A/F",
+  "secrets": [
+    {
+      "path": "A/F/G",
+      "data": {
         "Ga": "value1"
       }
-    },
-    "Xa": {
-      "Z": {
-        "Za": "value 1",
-        "Zb": "value 2"
-      }
     }
-  },
-  "folder": {
-    "A": {
-      "B": {
-        "C": {
-          "D": {
-            "Db": {
-              "DBa": "value 1",
-              "DBb": "value 2"
-            }
-          }
-        },
-        "E": {
-          "Ea": "value 1",
-          "Eb": "value 2"
-        }
-      },
-      "F": {
-        "G": {
-          "Ga": "value1"
-        }
-      },
-      "Xa": {
-        "Z": {
-          "Za": "value 1",
-          "Zb": "value 2"
-        }
-      }
-    }
-  }
+  ]
 }
 ```
+
+Every secret is listed with its full path below the mount, so importing the file at the mount recreates the same paths. See [Export file format](../README.md#export-file-format).
+
+## Verifying a migration
+After importing, check the target with the same path and file:
+
+```
+./medusa verify secret export.yaml
+5 secret(s) checked: 5 matched, 0 missing, 0 different, 0 extra
+```
+
+See [Verifying secrets](../README.md#verifying-secrets).

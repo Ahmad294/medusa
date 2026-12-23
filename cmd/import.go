@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/jonasvinther/medusa/pkg/importer"
@@ -14,7 +15,7 @@ func init() {
 	rootCmd.AddCommand(importCmd)
 	importCmd.PersistentFlags().BoolP("decrypt", "d", false, "Decrypt the Vault data before importing")
 	addDecryptFlags(importCmd)
-	importCmd.PersistentFlags().StringP("engine-type", "m", "kv2", "Specify the secret engine type [kv1|kv2]")
+	addEngineTypeFlag(importCmd)
 }
 
 var importCmd = &cobra.Command{
@@ -25,91 +26,83 @@ var importCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
 		file := args[1]
-		engineType, _ := cmd.Flags().GetString("engine-type")
-		doDecrypt, _ := cmd.Flags().GetBool("decrypt")
-
 		client, err := newVaultClient(cmd)
 		if err != nil {
 			return err
 		}
 		defer closeVaultClient(cmd, client)
 
-		engine, prefix, err := client.MountpathSplitPrefix(path)
+		_, prefix, err := useMount(cmd, client, path)
 		if err != nil {
-			fmt.Println(err)
 			return err
 		}
 
-		client.UseEngine(engine)
-		client.SetEngineType(engineType)
+		plan, err := readPlan(cmd, file)
+		if err != nil {
+			return err
+		}
 
-		var parsedYaml importer.ParsedYaml
-
-		if doDecrypt {
-			// Decrypt the data before parsing
-			decryptedData, err := decryptFileWithFlags(cmd, file)
-			if err != nil {
-				fmt.Println(err)
-				return err
-			}
-
-			// Import and parse the data
-			parsedYaml, err = importer.Import(decryptedData)
-			if err != nil {
-				fmt.Println(err)
-				return err
-			}
-		} else {
-			var data []byte
-
-			if file == "-" {
-				// Read unencrypted data from stdin
-				data, err = importer.ReadLimited(cmd.InOrStdin())
-				if err != nil {
-					fmt.Println(err)
-					return err
-				}
-			} else {
-				// Read unencrypted data from file
-				data, err = importer.ReadFromFile(file)
-				if err != nil {
-					fmt.Println(err)
-					return err
-				}
-			}
-
-			// Import and parse the data
-			parsedYaml, err = importer.Import(data)
-			if err != nil {
-				fmt.Println(err)
-				return err
-			}
+		for _, s := range plan.Skipped {
+			warn(cmd, "left out by the export, not imported: %s (%s)", s.Path, s.Reason)
 		}
 
 		// Validate every destination before writing anything, so a crafted
 		// file is rejected as a whole instead of being partially imported.
-		targets := make(map[string]map[string]interface{}, len(parsedYaml))
-		for path, value := range parsedYaml {
+		targets := make(map[string]map[string]interface{}, len(plan.Secrets))
+		for path, value := range plan.Secrets {
 			path = prefix + strings.TrimPrefix(path, "/")
 			if err := vaultengine.ValidateSecretPath(path); err != nil {
 				return fmt.Errorf("refusing to import: %w", err)
 			}
 			targets[path] = value
 		}
+		paths := make([]string, 0, len(targets))
+		for path := range targets {
+			paths = append(paths, path)
+		}
+		sort.Strings(paths)
+
+		// Legacy files carry nested values as a "json-object" string;
+		// current files carry every value exactly as it is.
+		write := client.WriteSecret
+		if plan.Legacy {
+			write = client.SecretWrite
+		}
 
 		// Write the parsed yaml to Vault using the Vault engine. A failed
 		// write does not stop the others, but makes the import fail, so a
-		// partial migration is never reported as a success.
-		failed := 0
-		for path, value := range targets {
-			if err := client.SecretWrite(path, value); err != nil {
-				failed++
+		// partial migration is never reported as a success. Every failed
+		// path is listed.
+		var failed []string
+		for _, path := range paths {
+			if err := write(path, targets[path]); err != nil {
+				failed = append(failed, err.Error())
 			}
 		}
-		if failed > 0 {
-			return fmt.Errorf("%d of %d secrets failed to import", failed, len(targets))
+		if len(failed) > 0 {
+			return fmt.Errorf("%d of %d secrets failed to import:\n  %s", len(failed), len(targets), strings.Join(failed, "\n  "))
 		}
 
 		return nil
 	},
+}
+
+// readPlan reads an export file from a path or, for "-", from stdin, and
+// decrypts it when --decrypt is set.
+func readPlan(cmd *cobra.Command, file string) (*importer.Plan, error) {
+	doDecrypt, _ := cmd.Flags().GetBool("decrypt")
+	var data []byte
+	var err error
+	switch {
+	case doDecrypt:
+		data, err = decryptFileWithFlags(cmd, file)
+	case file == "-":
+		data, err = importer.ReadLimited(cmd.InOrStdin())
+	default:
+		data, err = importer.ReadFromFile(file)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return importer.Parse(data)
 }
