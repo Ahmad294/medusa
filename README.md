@@ -315,6 +315,8 @@ Medusa uses only FIPS-approved algorithms. To run them in Go's validated FIPS 14
 ## Help
 To test out `medusa` on your laptop, `scripts/start-vault.sh` starts a local Vault dev server with TLS on `127.0.0.1` and writes `~/.medusa/config.yaml` with its address, CA certificate and a random root token. An existing config file is backed up first.
 
+To check a full migration from HashiCorp Vault to OpenBao, `test/migration/run.sh` runs the end-to-end migration test against throwaway dev servers. See [test/migration/README.md](test/migration/README.md).
+
 ```
 Usage:
   medusa [command]
