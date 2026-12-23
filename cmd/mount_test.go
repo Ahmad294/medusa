@@ -169,7 +169,7 @@ func TestExportSingleSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(data); got != "medusa_export: 2\nsecrets:\n  - path: app/db\n    data:\n      user: u\n" {
+	if got := string(data); got != "medusa_export: 2\nroot: app/db\nsecrets:\n  - path: app/db\n    data:\n      user: u\n" {
 		t.Fatalf("unexpected export:\n%s", got)
 	}
 }

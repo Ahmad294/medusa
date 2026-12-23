@@ -130,7 +130,7 @@ func TestExportPathSecretUnreadable(t *testing.T) {
 		reads: map[string]fakeAnswer{"app/db": {403, denied}, "app/db/child": secret(`{"c":"secret-2"}`)},
 	}
 	_, content, err := exportTo(t, p, "secret/app/db")
-	want := "1 path(s) could not be read, nothing was exported:\n  secret/app/db: HTTP 403: permission denied"
+	want := "nothing was exported: 1 path(s) could not be read:\n  secret/app/db: HTTP 403: permission denied"
 	if err == nil || err.Error() != want {
 		t.Fatalf("unexpected error: %v", err)
 	}
