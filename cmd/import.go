@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jonasvinther/medusa/pkg/exportfile"
 	"github.com/jonasvinther/medusa/pkg/importer"
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 
@@ -60,7 +61,7 @@ unless overwrite is given.
 		}
 		defer closeVaultClient(cmd, client)
 
-		_, prefix, err := useMount(cmd, client, path)
+		mountPath, prefix, err := useMount(cmd, client, path)
 		if err != nil {
 			return err
 		}
@@ -77,8 +78,9 @@ unless overwrite is given.
 		// Validate every destination before writing anything, so a crafted
 		// file is rejected as a whole instead of being partially imported.
 		targets := make(map[string]map[string]interface{}, len(plan.Secrets))
-		for path, value := range plan.Secrets {
-			path = strings.TrimPrefix(prefix+strings.TrimPrefix(path, "/"), "/")
+		metadata := map[string]*exportfile.Metadata{}
+		for filePath, value := range plan.Secrets {
+			path := strings.TrimPrefix(prefix+strings.TrimPrefix(filePath, "/"), "/")
 			if err := vaultengine.ValidateSecretPath(path); err != nil {
 				return fmt.Errorf("refusing to import: %w", err)
 			}
@@ -90,12 +92,26 @@ unless overwrite is given.
 				}
 			}
 			targets[path] = value
+			if md := plan.Metadata[filePath]; md != nil {
+				metadata[path] = md
+			}
 		}
 		paths := make([]string, 0, len(targets))
 		for path := range targets {
 			paths = append(paths, path)
 		}
 		sort.Strings(paths)
+
+		// KV v1 has no metadata. Dropping it would lose it without a word.
+		if client.EngineType() == vaultengine.KV1 && len(metadata) > 0 {
+			var withMeta []string
+			for _, path := range paths {
+				if metadata[path] != nil {
+					withMeta = append(withMeta, client.DisplayPath(path))
+				}
+			}
+			return fmt.Errorf("refusing to import, nothing was written: %d secret(s) in the file have KV v2 metadata (settings or custom metadata), which the KV v1 mount %s/ cannot store:\n  %s", len(withMeta), mountPath, strings.Join(withMeta, "\n  "))
+		}
 
 		// Find the secrets that already exist. Overwriting needs no check,
 		// so it works with a token that cannot read the target; a dry run
@@ -138,6 +154,13 @@ unless overwrite is given.
 		// as a success. Every failed path is listed. Unless overwriting,
 		// writes are create-only: on KV v2 the server refuses to replace a
 		// secret that appeared after the check.
+		//
+		// On KV v2 the metadata is written after the value, as a new secret
+		// starts with defaults: only secrets that have metadata need it.
+		// overwrite also resets the metadata of the others, so that a
+		// replaced secret matches the file completely. Legacy files say
+		// nothing about metadata, so it is left alone.
+		writeMeta := client.EngineType() == vaultengine.KV2 && !plan.Legacy
 		write := client.CreateSecret
 		if ifExists == ifExistsOverwrite {
 			write = client.WriteSecret
@@ -154,6 +177,11 @@ unless overwrite is given.
 			switch {
 			case err == nil:
 				written++
+				if md := metadata[path]; writeMeta && (md != nil || ifExists == ifExistsOverwrite) {
+					if err := client.WriteMetadata(path, md); err != nil {
+						failed = append(failed, err.Error())
+					}
+				}
 			case ifExists == ifExistsSkip && errors.Is(err, vaultengine.ErrSecretExists):
 				fmt.Fprintf(cmd.OutOrStdout(), "Secret already exists, left unchanged: %s\n", client.DisplayPath(path))
 				skipped++
@@ -162,7 +190,7 @@ unless overwrite is given.
 			}
 		}
 		if len(failed) > 0 {
-			return fmt.Errorf("%d of %d secrets failed to import (%d written):\n  %s", len(failed), len(targets), written, strings.Join(failed, "\n  "))
+			return fmt.Errorf("the import is incomplete: %d of %d secret(s) written, %d problem(s):\n  %s", written, len(targets), len(failed), strings.Join(failed, "\n  "))
 		}
 		if skipped > 0 {
 			fmt.Fprintf(cmd.OutOrStdout(), "%d secret(s) written, %d left unchanged because they already exist\n", written, skipped)

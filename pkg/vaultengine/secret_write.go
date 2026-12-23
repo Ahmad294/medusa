@@ -83,6 +83,16 @@ func (client *Client) writeSecret(path string, data map[string]interface{}, crea
 
 	// Vault API errors do not echo the request body, so they are safe to show.
 	_, err := client.vc.Logical().Write(finalPath, finalData)
+	if err != nil && !createOnly && client.engineType != "kv1" && isCASRequired(err) {
+		// The secret requires check-and-set (cas_required, often copied
+		// by an earlier import). Replacing it was asked for: write with
+		// its current version.
+		var version int64
+		if version, err = client.currentVersion(path); err == nil {
+			finalData["options"] = map[string]interface{}{"cas": version}
+			_, err = client.vc.Logical().Write(finalPath, finalData)
+		}
+	}
 	if err != nil {
 		if isCASMismatch(err) {
 			err = ErrSecretExists
@@ -97,10 +107,16 @@ func (client *Client) writeSecret(path string, data map[string]interface{}, crea
 // line, so a list of failed paths stays readable.
 type WriteError struct {
 	Path string
-	Err  error
+	// Metadata is true when the secret's metadata, not its value, could
+	// not be written.
+	Metadata bool
+	Err      error
 }
 
 func (e *WriteError) Error() string {
+	if e.Metadata {
+		return fmt.Sprintf("unable to write the metadata of secret path [%s]: %s", e.Path, describeError(e.Err))
+	}
 	return fmt.Sprintf("unable to write secret path [%s]: %s", e.Path, describeError(e.Err))
 }
 
@@ -120,6 +136,38 @@ func isCASMismatch(err error) bool {
 		}
 	}
 	return false
+}
+
+// isCASRequired says whether a KV v2 write was refused because the secret
+// or mount requires check-and-set.
+func isCASRequired(err error) bool {
+	var respErr *api.ResponseError
+	if !errors.As(err, &respErr) || respErr.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	for _, m := range respErr.Errors {
+		if strings.Contains(m, "check-and-set parameter required") {
+			return true
+		}
+	}
+	return false
+}
+
+// currentVersion reads the current version of a KV v2 secret from its
+// metadata.
+func (client *Client) currentVersion(path string) (int64, error) {
+	secret, err := client.vc.Logical().Read(client.engine + "/metadata/" + path)
+	if err != nil {
+		return 0, err
+	}
+	if secret == nil {
+		return 0, ErrSecretNotFound
+	}
+	n, ok := secret.Data["current_version"].(json.Number)
+	if !ok {
+		return 0, errors.New("unexpected metadata from the server: no current_version")
+	}
+	return n.Int64()
 }
 
 // parseJSONObject parses the value of a "json-object" entry. It must be a

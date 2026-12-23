@@ -106,6 +106,13 @@ var exportCmd = &cobra.Command{
 func maskValues(doc *exportfile.Document) {
 	for _, s := range doc.Secrets {
 		maskMap(s.Data)
+		// Custom metadata is not secret data, but it can hold notes that
+		// are just as sensitive: hide its values too.
+		if s.Metadata != nil {
+			for k := range s.Metadata.CustomMetadata {
+				s.Metadata.CustomMetadata[k] = "********"
+			}
+		}
 	}
 }
 

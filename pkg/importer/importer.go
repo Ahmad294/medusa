@@ -24,6 +24,9 @@ type Plan struct {
 	Legacy bool
 	// Secrets maps a path below the import prefix to the secret's data.
 	Secrets map[string]map[string]interface{}
+	// Metadata maps a path in Secrets to its KV v2 metadata, for secrets
+	// that have any. Legacy files have none.
+	Metadata map[string]*exportfile.Metadata
 	// Skipped lists secrets the export left out, such as deleted ones.
 	Skipped []exportfile.Skipped
 	// Root is the exported path below the mount, if the file says
@@ -48,13 +51,17 @@ func Parse(data []byte) (*Plan, error) {
 	}
 
 	plan := &Plan{
-		Secrets: make(map[string]map[string]interface{}, len(doc.Secrets)),
-		Skipped: doc.Skipped,
-		Root:    doc.Root,
-		HasRoot: doc.HasRoot,
+		Secrets:  make(map[string]map[string]interface{}, len(doc.Secrets)),
+		Metadata: map[string]*exportfile.Metadata{},
+		Skipped:  doc.Skipped,
+		Root:     doc.Root,
+		HasRoot:  doc.HasRoot,
 	}
 	for _, s := range doc.Secrets {
 		plan.Secrets[s.Path] = s.Data
+		if s.Metadata != nil {
+			plan.Metadata[s.Path] = s.Metadata
+		}
 	}
 	return plan, nil
 }

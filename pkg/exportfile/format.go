@@ -10,6 +10,12 @@
 //	    data:
 //	      password: hunter2
 //	      port: 5432
+//	    metadata:
+//	      max_versions: 5
+//	      cas_required: false
+//	      delete_version_after: 0s
+//	      custom_metadata:
+//	        owner: payments
 //	skipped:
 //	  - path: app/old
 //	    reason: latest version is deleted
@@ -63,6 +69,9 @@ type Secret struct {
 	// Data holds the secret's keys. Values are string, bool, nil,
 	// json.Number, map[string]interface{} or []interface{}.
 	Data map[string]interface{}
+	// Metadata is the secret's KV v2 metadata, or nil when it has only
+	// defaults. Files carry it only when it is not zero.
+	Metadata *Metadata
 }
 
 // Skipped is a secret that was left out of the export, and why.
@@ -142,7 +151,7 @@ func fromTree(top map[string]interface{}) (*Document, error) {
 	}
 	seen := make(map[string]bool, len(secrets))
 	for i, item := range secrets {
-		fields, err := entry(item, "secrets", i, "path", "data")
+		fields, err := entry(item, "secrets", i, "path", "data", "metadata")
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +167,20 @@ func fromTree(top map[string]interface{}) (*Document, error) {
 		if !ok {
 			return nil, fmt.Errorf("secret %q: \"data\" must be a map", p)
 		}
-		d.Secrets = append(d.Secrets, Secret{Path: p, Data: data})
+		var md *Metadata
+		if raw := fields["metadata"]; raw != nil {
+			m, ok := raw.(map[string]interface{})
+			if !ok {
+				return nil, fmt.Errorf("secret %q: \"metadata\" must be a map", p)
+			}
+			if md, err = metadataFromMap(m, true); err != nil {
+				return nil, fmt.Errorf("secret %q: %w", p, err)
+			}
+			if md.IsZero() {
+				md = nil
+			}
+		}
+		d.Secrets = append(d.Secrets, Secret{Path: p, Data: data, Metadata: md})
 	}
 
 	if raw, present := top["skipped"]; present && raw != nil {
@@ -229,9 +251,16 @@ func entryPath(fields map[string]interface{}, list string, i int) (string, error
 // --------------------------------------------------------------- JSON
 
 func marshalJSON(d *Document) ([]byte, error) {
+	type metadata struct {
+		MaxVersions        int               `json:"max_versions"`
+		CASRequired        bool              `json:"cas_required"`
+		DeleteVersionAfter string            `json:"delete_version_after"`
+		CustomMetadata     map[string]string `json:"custom_metadata"`
+	}
 	type secret struct {
-		Path string                 `json:"path"`
-		Data map[string]interface{} `json:"data"`
+		Path     string                 `json:"path"`
+		Data     map[string]interface{} `json:"data"`
+		Metadata *metadata              `json:"metadata,omitempty"`
 	}
 	type skipped struct {
 		Path   string `json:"path"`
@@ -248,7 +277,15 @@ func marshalJSON(d *Document) ([]byte, error) {
 		if data == nil {
 			data = map[string]interface{}{}
 		}
-		out.Secrets = append(out.Secrets, secret{s.Path, data})
+		var md *metadata
+		if !s.Metadata.IsZero() {
+			custom := s.Metadata.CustomMetadata
+			if custom == nil {
+				custom = map[string]string{}
+			}
+			md = &metadata{s.Metadata.MaxVersions, s.Metadata.CASRequired, s.Metadata.DeleteVersionAfter.String(), custom}
+		}
+		out.Secrets = append(out.Secrets, secret{s.Path, data, md})
 	}
 	for _, s := range d.Skipped {
 		out.Skipped = append(out.Skipped, skipped(s))

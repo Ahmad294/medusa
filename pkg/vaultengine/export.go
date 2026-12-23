@@ -68,7 +68,11 @@ func (client *Client) exportSecret(doc *exportfile.Document, path string) error 
 	case skip != "":
 		doc.Skipped = append(doc.Skipped, exportfile.Skipped{Path: path, Reason: skip})
 	default:
-		doc.Secrets = append(doc.Secrets, exportfile.Secret{Path: path, Data: data})
+		md, err := client.ReadMetadata(path)
+		if err != nil {
+			return ReadErrors{{Path: client.displayPath(path) + " (metadata)", Err: err}}
+		}
+		doc.Secrets = append(doc.Secrets, exportfile.Secret{Path: path, Data: data, Metadata: md})
 	}
 	return nil
 }
@@ -100,7 +104,12 @@ func (client *Client) exportFolder(doc *exportfile.Document, path string, keys [
 		case skip != "":
 			doc.Skipped = append(doc.Skipped, exportfile.Skipped{Path: strings.Trim(newPath, "/"), Reason: skip})
 		default:
-			doc.Secrets = append(doc.Secrets, exportfile.Secret{Path: strings.Trim(newPath, "/"), Data: data})
+			md, err := client.ReadMetadata(strings.Trim(newPath, "/"))
+			if err != nil {
+				*failed = append(*failed, ReadError{Path: client.displayPath(newPath) + " (metadata)", Err: err})
+				continue
+			}
+			doc.Secrets = append(doc.Secrets, exportfile.Secret{Path: strings.Trim(newPath, "/"), Data: data, Metadata: md})
 		}
 	}
 	return nil

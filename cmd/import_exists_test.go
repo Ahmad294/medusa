@@ -70,12 +70,18 @@ func TestImportOverwriteNeedsNoCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := writePaths(f); !reflect.DeepEqual(got, []string{"/v1/secret/data/app/db", "/v1/secret/data/app/new"}) {
+	// Each value, then its metadata reset to the file's (here: none), so
+	// a replaced secret matches the file completely.
+	want := []string{"/v1/secret/data/app/db", "/v1/secret/metadata/app/db", "/v1/secret/data/app/new", "/v1/secret/metadata/app/new"}
+	if got := writePaths(f); !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected writes: %v", got)
 	}
 	for _, w := range f.writes() {
-		if strings.Contains(w.body, "cas") {
+		if strings.Contains(w.body, `"cas"`) {
 			t.Fatalf("overwrite used check-and-set: %s", w.body)
+		}
+		if strings.Contains(w.path, "/metadata/") && w.body != `{"cas_required":false,"custom_metadata":{},"delete_version_after":"0s","max_versions":0}` {
+			t.Fatalf("metadata not reset: %s", w.body)
 		}
 	}
 	if r := f.reads(); len(r) != 0 {

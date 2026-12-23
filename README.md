@@ -110,11 +110,13 @@ Use them like this:
 #### Least-privilege tokens
 Give Medusa a short-lived token that can only do what the command needs. For an export of `secret/A` (kv2):
 ```hcl
-path "secret/metadata/A/*"           { capabilities = ["list"] }
+path "secret/metadata/A/*"           { capabilities = ["list", "read"] }
 path "secret/data/A/*"               { capabilities = ["read"] }
 path "sys/internal/ui/mounts/secret/*" { capabilities = ["read"] }
 ```
-An import additionally needs `create` and `update` on `secret/data/<target>/*`, and `read` on `secret/metadata/<target>/*` to check which secrets already exist (this reads metadata only, never values; on KV v1 it is `read` on the secret paths). With `--if-exists=overwrite` the check is skipped and the read is not needed; a delete needs `list` and `delete` on `secret/metadata/<target>/*`.
+`read` on `secret/metadata/` is needed to export each secret's KV v2 metadata; without it the export fails instead of leaving the metadata out. `verify` needs the same as an export.
+
+An import additionally needs `create` and `update` on `secret/data/<target>/*`, and `read` on `secret/metadata/<target>/*` to check which secrets already exist (this reads metadata only, never values; on KV v1 it is `read` on the secret paths). With `--if-exists=overwrite` the check is skipped and the read is not needed. Writing metadata needs `create` and `update` on `secret/metadata/<target>/*`: for secrets that have metadata, and for every secret with `--if-exists=overwrite`, which also resets metadata; a delete needs `list` and `delete` on `secret/metadata/<target>/*`.
 
 ### Importing secrets
 > Get help with `./medusa import -h`
@@ -242,6 +244,30 @@ An export lists every secret with its full path below the mount, and `root` reco
 - A KV v2 secret whose latest version is deleted or destroyed has no readable value. It is not exported, but listed under `skipped` with the reason, and reported on stderr by both export and import.
 - Reading is strict: unknown fields, duplicate paths or keys, YAML aliases and files from a newer Medusa are refused, so nothing in a file is silently ignored.
 
+A KV v2 secret whose settings or custom metadata differ from the defaults also carries them under `metadata`:
+
+```
+./medusa export secret/payments
+medusa_export: 2
+root: payments
+secrets:
+  - path: payments/api
+    data:
+      key: abc
+  - path: payments/db
+    data:
+      password: hunter2
+      user: app
+    metadata:
+      max_versions: 5
+      cas_required: false
+      delete_version_after: 720h0m0s
+      custom_metadata:
+        owner: payments-team
+```
+
+Import writes each secret's value, then its metadata. With `--if-exists=overwrite` it also resets the metadata of secrets that have none in the file, so a replaced secret matches the file completely, and a secret that requires check-and-set (`cas_required`) is replaced at its current version. Only the current value and the metadata are migrated, not older versions. A file with metadata cannot be imported into a KV v1 mount, which cannot store it: the import is refused before anything is written. `--display-keys-only` hides custom metadata values as well.
+
 `--output` files are created with owner-only permissions. Prefer `--encrypt` whenever the export leaves the machine.
 
 ### Verifying secrets
@@ -286,7 +312,7 @@ EXTRA      secret/A/Xa/New
 Error: verification failed: 3 problem(s); the server does not match export.yaml
 ```
 
-Values are compared exactly; numbers are compared by value, so `1.0` and `1` match. Files written by earlier Medusa versions do not record the exported path, so for them only the secrets in the file are checked and extra secrets on the server are not looked for.
+Values are compared exactly; numbers are compared by value, so `1.0` and `1` match. KV v2 metadata is compared too, and a difference names the fields, such as `(metadata: max_versions)`. Files written by earlier Medusa versions do not record the exported path, so for them only the secrets in the file are checked and extra secrets on the server are not looked for.
 
 ### Deleting secrets
 > Get help with `./medusa delete -h`

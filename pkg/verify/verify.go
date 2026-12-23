@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/jonasvinther/medusa/pkg/exportfile"
 )
 
 // Statuses of a problem.
@@ -63,6 +65,12 @@ type Input struct {
 	// CheckExtra reports secrets in Got that the file does not have. Only
 	// set it when Got covers exactly what was exported.
 	CheckExtra bool
+	// WantMeta and GotMeta map secrets to their KV v2 metadata; a secret
+	// that is not listed has default metadata. They are compared only
+	// with CheckMeta, as legacy files cannot carry metadata.
+	WantMeta  map[string]*exportfile.Metadata
+	GotMeta   map[string]*exportfile.Metadata
+	CheckMeta bool
 }
 
 // Compare compares in.Want with in.Got.
@@ -77,8 +85,17 @@ func Compare(in Input) Report {
 		case !ok:
 			r.Problems = append(r.Problems, Problem{p, Missing, ""})
 		default:
+			var details []string
 			if keys := differentKeys(in.Want[p], got); len(keys) > 0 {
-				r.Problems = append(r.Problems, Problem{p, Different, "keys: " + strings.Join(keys, ", ")})
+				details = append(details, "keys: "+strings.Join(keys, ", "))
+			}
+			if in.CheckMeta {
+				if fields := exportfile.MetadataDiff(in.WantMeta[p], in.GotMeta[p]); len(fields) > 0 {
+					details = append(details, "metadata: "+strings.Join(fields, ", "))
+				}
+			}
+			if len(details) > 0 {
+				r.Problems = append(r.Problems, Problem{p, Different, strings.Join(details, "; ")})
 			} else {
 				r.Matched++
 			}

@@ -308,17 +308,18 @@ func cases() []testCase {
 			run:  existingTarget,
 		},
 
-		// --- Known bugs on main. Each states the correct behaviour. ---
 		{
 			name: "kv2-metadata", mount: "secret", kv: 2,
 			seed: func(t *testing.T, e *env, c *testCase, root string) {
-				seedSecrets(map[string]string{"s": `{"v":"1"}`})(t, e, c, root)
-				meta := `{"custom_metadata":{"owner":"payments"},"max_versions":5,"cas_required":false,"delete_version_after":"720h0m0s"}`
+				seedSecrets(map[string]string{"s": `{"v":"1"}`, "plain": `{"v":"2"}`})(t, e, c, root)
+				meta := `{"custom_metadata":{"owner":"payments","ticket":"SEC-1"},"max_versions":5,"cas_required":true,"delete_version_after":"720h0m0s"}`
 				writeRaw(t, &e.src, "secret/metadata/"+root+"/s", meta)
 			},
 			run: metadataCopied,
-			bug: &knownBug{finding: 8, fixedBy: "PR 7", symptoms: []string{"metadata differs"}},
 		},
+
+		// --- Known bugs on main. Each states the correct behaviour. ---
+		// None left: every finding of the phase 2 plan is fixed.
 	}
 }
 
@@ -720,16 +721,56 @@ func existingTarget(t *testing.T, e *env, c *testCase, root, format string) erro
 	return ps.err()
 }
 
+// metadataCopied migrates a secret with KV v2 metadata, including
+// cas_required, and one without. Both must have the source's metadata on
+// the target. Then the target drifts: verify must name the metadata field,
+// and importing again with --if-exists=overwrite must restore it, also for
+// the secret that requires check-and-set.
 func metadataCopied(t *testing.T, e *env, c *testCase, root, format string) error {
 	if err := roundTrip(nil, nil)(t, e, c, root, format); err != nil {
 		return err
 	}
-	want := readMetadata(t, &e.src, c.mount, root+"/s")
-	got := readMetadata(t, &e.dst, c.mount, root+"/s")
-	if !reflect.DeepEqual(want, got) {
-		return fmt.Errorf("metadata differs: source %v, target %v", want, got)
+	var ps problems
+	same := func(step string) {
+		for _, p := range []string{"s", "plain"} {
+			want := readMetadata(t, &e.src, c.mount, root+"/"+p)
+			if got := readMetadata(t, &e.dst, c.mount, root+"/"+p); !reflect.DeepEqual(want, got) {
+				ps = append(ps, fmt.Sprintf("%s: metadata of %s differs: source %v, target %v", step, p, want, got))
+			}
+		}
 	}
-	return nil
+	same("import")
+
+	// Both servers must still word the check-and-set refusals as Medusa
+	// expects: s requires check-and-set on both now.
+	for _, srv := range []*server{&e.src, &e.dst} {
+		_, err := srv.client.Logical().Write(c.mount+"/data/"+root+"/s", map[string]interface{}{"data": map[string]interface{}{"v": "x"}})
+		if err == nil || !strings.Contains(err.Error(), "check-and-set parameter required") {
+			ps = append(ps, fmt.Sprintf("the %s refusal of a write without check-and-set changed: %v", srv.name, err))
+		}
+	}
+
+	writeRaw(t, &e.dst, c.mount+"/metadata/"+root+"/plain", `{"custom_metadata":{"added":"on-target"},"max_versions":2}`)
+	file, err := export(t, e, c.mount+"/"+root, format)
+	if err != nil {
+		return err
+	}
+	res := medusa(t, e, &e.dst, "verify", c.mount, file)
+	if want := "DIFFERENT  " + c.mount + "/" + root + "/plain  (metadata: custom_metadata, max_versions)"; res.code == 0 || !strings.Contains(res.stdout, want) {
+		ps = append(ps, "verify did not report the metadata drift: "+firstLine(res.stdout+res.stderr))
+	}
+	if strings.Contains(res.stdout+res.stderr, "on-target") {
+		ps = append(ps, "verify printed a metadata value")
+	}
+
+	if err := importFile(t, e, c.mount, file, "--if-exists=overwrite"); err != nil {
+		ps = append(ps, err.Error())
+	}
+	same("overwrite")
+	if err := verifyBothSides(t, e, c, file); err != nil {
+		ps = append(ps, err.Error())
+	}
+	return ps.err()
 }
 
 // --------------------------------------------------------------- medusa

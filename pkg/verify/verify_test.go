@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jonasvinther/medusa/pkg/exportfile"
 )
 
 func TestEqual(t *testing.T) {
@@ -99,5 +101,39 @@ func TestCompareWithoutExtraCheck(t *testing.T) {
 	})
 	if len(r.Problems) != 0 || r.Matched != 1 {
 		t.Fatalf("extras must not be reported without CheckExtra: %+v", r)
+	}
+}
+
+func TestCompareMetadata(t *testing.T) {
+	data := map[string]interface{}{"k": "v"}
+	in := Input{
+		Want: map[string]map[string]interface{}{"a": data, "b": data, "c": data, "d": data},
+		Got: map[string]map[string]interface{}{
+			"a": data, "b": data, "c": data, "d": {"k": "other"},
+		},
+		WantMeta: map[string]*exportfile.Metadata{
+			"a": {MaxVersions: 5, CustomMetadata: map[string]string{"owner": "payments"}},
+			"b": {MaxVersions: 5},
+			"d": {CASRequired: true},
+		},
+		GotMeta: map[string]*exportfile.Metadata{
+			"a": {MaxVersions: 5, CustomMetadata: map[string]string{"owner": "payments"}},
+			"c": {CustomMetadata: map[string]string{"owner": "someone-else"}},
+		},
+		CheckMeta: true,
+	}
+	want := []Problem{
+		{"b", Different, "metadata: max_versions"},
+		{"c", Different, "metadata: custom_metadata"},
+		{"d", Different, "keys: k; metadata: cas_required"},
+	}
+	if r := Compare(in); !reflect.DeepEqual(r.Problems, want) || r.Matched != 1 {
+		t.Fatalf("got %+v", r)
+	}
+
+	// Legacy files: metadata is not compared.
+	in.CheckMeta = false
+	if r := Compare(in); len(r.Problems) != 1 || r.Problems[0].Detail != "keys: k" {
+		t.Fatalf("got %+v", r.Problems)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jonasvinther/medusa/pkg/exportfile"
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 	"github.com/jonasvinther/medusa/pkg/verify"
 	"github.com/spf13/cobra"
@@ -63,6 +64,10 @@ secret is missing, different or extra.`,
 			WantAbsent: make(map[string]string, len(plan.Skipped)),
 			Got:        map[string]map[string]interface{}{},
 			GotSkipped: map[string]string{},
+			WantMeta:   map[string]*exportfile.Metadata{},
+			GotMeta:    map[string]*exportfile.Metadata{},
+			// Legacy files cannot carry metadata: there is nothing to compare.
+			CheckMeta: !plan.Legacy,
 		}
 		for p, data := range plan.Secrets {
 			if plan.Legacy {
@@ -75,6 +80,9 @@ secret is missing, different or extra.`,
 				return fmt.Errorf("refusing to verify: %w", err)
 			}
 			in.Want[target(p)] = data
+			if md := plan.Metadata[p]; md != nil {
+				in.WantMeta[target(p)] = md
+			}
 		}
 		for _, s := range plan.Skipped {
 			in.WantAbsent[target(s.Path)] = s.Reason
@@ -92,6 +100,9 @@ secret is missing, different or extra.`,
 			default:
 				for _, s := range doc.Secrets {
 					in.Got[s.Path] = s.Data
+					if s.Metadata != nil {
+						in.GotMeta[s.Path] = s.Metadata
+					}
 				}
 				for _, s := range doc.Skipped {
 					in.GotSkipped[s.Path] = s.Reason

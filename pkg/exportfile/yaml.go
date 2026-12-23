@@ -36,10 +36,14 @@ func marshalYAML(d *Document) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("secret %q: %w", s.Path, err)
 		}
-		secrets.Content = append(secrets.Content, mapping(
+		entry := mapping(
 			pair{"path", str(s.Path)},
 			pair{"data", data},
-		))
+		)
+		if !s.Metadata.IsZero() {
+			entry.Content = append(entry.Content, str("metadata"), metadataNode(s.Metadata))
+		}
+		secrets.Content = append(secrets.Content, entry)
 	}
 
 	top := mapping(
@@ -66,6 +70,24 @@ func marshalYAML(d *Document) ([]byte, error) {
 		return nil, errors.New("unable to encode the export as YAML")
 	}
 	return buf.Bytes(), nil
+}
+
+// metadataNode writes every metadata field, so a file shows the complete
+// settings of a secret that has any.
+func metadataNode(m *Metadata) *yaml.Node {
+	custom := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	if len(m.CustomMetadata) == 0 {
+		custom.Style = yaml.FlowStyle
+	}
+	for _, k := range sortedKeys(m.CustomMetadata) {
+		custom.Content = append(custom.Content, str(k), str(m.CustomMetadata[k]))
+	}
+	return mapping(
+		pair{fieldMaxVersions, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(m.MaxVersions)}},
+		pair{fieldCASRequired, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(m.CASRequired)}},
+		pair{fieldDeleteVersionAfter, str(m.DeleteVersionAfter.String())},
+		pair{fieldCustomMetadata, custom},
+	)
 }
 
 func str(s string) *yaml.Node {

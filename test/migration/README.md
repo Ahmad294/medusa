@@ -57,6 +57,9 @@ reports must match one of its `symptoms`. So:
 A PR that fixes a finding removes the marker in the same PR. Changing a
 marker's symptoms needs a reason in the PR description.
 
+All findings below are fixed, so no case is marked at the moment. The
+mechanism stays for bugs found later.
+
 The findings are numbered as in the phase 2 plan:
 
 | Finding | Problem on main | Fixed by |
@@ -68,7 +71,7 @@ The findings are numbered as in the phase 2 plan:
 | 5 | KV v1: YAML export turns integers beyond the int64 range into floats | PR 4 (fixed) |
 | 6 | `null` becomes `""` | PR 4 (fixed) |
 | 7 | A key named `json-object` breaks the import or replaces the whole secret | PR 4 (fixed) |
-| 8 | KV v2 metadata (custom_metadata, max_versions, delete_version_after) is lost | PR 7 |
+| 8 | KV v2 metadata (custom_metadata, max_versions, delete_version_after) is lost | PR 7 (fixed) |
 | 9 | One unreadable secret aborts the export without naming all unreadable paths | PR 2 (fixed) |
 | 10 | A single secret cannot be exported | PR 3 (fixed) |
 | 11 | Import overwrites existing secrets in the target | PR 6 (fixed) |

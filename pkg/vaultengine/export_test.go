@@ -24,6 +24,8 @@ func newPartlyDeniedClient(t *testing.T) *Client {
 			w.Write([]byte(denied))
 		case r.URL.Path == "/v1/secret/data/a/ok":
 			w.Write([]byte(`{"data":{"data":{"k":"readable-value"},"metadata":{"deletion_time":"","destroyed":false}}}`))
+		case r.URL.Path == "/v1/secret/metadata/a/ok":
+			w.Write([]byte(`{"data":{"current_version":1,"max_versions":0,"cas_required":false,"delete_version_after":"0s","custom_metadata":null}}`))
 		default:
 			w.WriteHeader(http.StatusForbidden)
 			w.Write([]byte(denied))
