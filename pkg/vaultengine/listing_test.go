@@ -66,7 +66,7 @@ func TestExportRefusesMaliciousListedKeys(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			client, requests := newListingClient(t, []string{"ok", key})
 
-			if _, err := client.FolderExport(""); err == nil || !strings.Contains(err.Error(), "refusing key") {
+			if _, err := client.Export(""); err == nil || !strings.Contains(err.Error(), "refusing key") {
 				t.Fatalf("expected export to refuse the listed key %q, got %v", key, err)
 			}
 			for _, p := range requests() {
@@ -98,13 +98,12 @@ func TestCollectPathsRefusesMaliciousListedKeys(t *testing.T) {
 func TestExportFollowsNormalListedKeys(t *testing.T) {
 	client, _ := newListingClient(t, []string{"db", "nested/"})
 
-	folder, err := client.FolderExport("")
+	doc, err := client.Export("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, ok := folder["a"].(Folder)
-	if !ok || a["db"] == nil {
-		t.Fatalf("unexpected export: %#v", folder)
+	if len(doc.Secrets) != 1 || doc.Secrets[0].Path != "a/db" || doc.Secrets[0].Data["k"] != "v" {
+		t.Fatalf("unexpected export: %+v", doc)
 	}
 	paths, err := client.CollectPaths("")
 	if err != nil {

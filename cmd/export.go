@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jonasvinther/medusa/pkg/exportfile"
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 
 	"github.com/spf13/cobra"
@@ -15,7 +16,7 @@ func init() {
 	exportCmd.PersistentFlags().StringP("output", "o", "", "Write to file instead of stdout")
 	exportCmd.PersistentFlags().BoolP("encrypt", "e", false, "Encrypt the exported Vault data")
 	addEncryptFlags(exportCmd)
-	exportCmd.PersistentFlags().StringP("engine-type", "m", "kv2", "Specify the secret engine type [kv1|kv2]")
+	addEngineTypeFlag(exportCmd)
 	exportCmd.PersistentFlags().BoolP("display-keys-only", "", false, "Display only keys of secrets but not their values")
 }
 
@@ -26,11 +27,15 @@ var exportCmd = &cobra.Command{
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
-		engineType, _ := cmd.Flags().GetString("engine-type")
 		doEncrypt, _ := cmd.Flags().GetBool("encrypt")
 		exportFormat, _ := cmd.Flags().GetString("format")
 		output, _ := cmd.Flags().GetString("output")
 		keysOnly, _ := cmd.Flags().GetBool("display-keys-only")
+
+		// Check the format before reading any secret.
+		if exportFormat != "yaml" && exportFormat != "json" {
+			return fmt.Errorf("invalid export format %q: available formats are yaml and json", exportFormat)
+		}
 
 		client, err := newVaultClient(cmd)
 		if err != nil {
@@ -38,39 +43,31 @@ var exportCmd = &cobra.Command{
 		}
 		defer closeVaultClient(cmd, client)
 
-		engine, path, err := client.MountpathSplitPrefix(path)
+		engine, path, err := useMount(cmd, client, path)
 		if err != nil {
-			fmt.Println(err)
 			return err
 		}
 
-		client.UseEngine(engine)
-		client.SetEngineType(engineType)
-
-		exportData, err := client.FolderExport(path)
+		doc, err := client.Export(path)
+		var readErrs vaultengine.ReadErrors
+		if errors.As(err, &readErrs) {
+			return fmt.Errorf("nothing was exported: %w", err)
+		}
 		if err != nil {
-			fmt.Println(err)
 			return err
+		}
+
+		// Secrets left out are reported, so nothing disappears silently.
+		for _, s := range doc.Skipped {
+			warn(cmd, "not exported: %s (%s); it is listed under \"skipped\" in the export", client.DisplayPath(s.Path), s.Reason)
 		}
 
 		if keysOnly {
-			removeValues(exportData)
+			maskValues(doc)
 		}
 
-		// Convert export to json or yaml
-		var data []byte
-		switch exportFormat {
-		case "json":
-			data, err = vaultengine.ConvertToJSON(exportData)
-		case "yaml":
-			data, err = vaultengine.ConvertToYaml(exportData)
-		default:
-			fmt.Printf("Wrong format '%s' specified. Available formats are yaml and json.\n", exportFormat)
-			err = errors.New("invalid export format")
-		}
-
+		data, err := exportfile.Marshal(doc, exportFormat)
 		if err != nil {
-			fmt.Println(err)
 			return err
 		}
 
@@ -90,7 +87,7 @@ var exportCmd = &cobra.Command{
 			}
 		} else {
 			if output == "" {
-				fmt.Println(string(data))
+				fmt.Print(string(data))
 			} else {
 				err = vaultengine.WriteToFile(output, data)
 				if err != nil {
@@ -103,18 +100,28 @@ var exportCmd = &cobra.Command{
 	},
 }
 
-// removeValues replaces every secret value with a mask, keeping only the
-// folder and key structure. Any value that is not a folder is masked,
-// whatever its type: an unexpected type must never end up printed.
-func removeValues(exportData vaultengine.Folder) {
-	for k, v := range exportData {
-		switch r := v.(type) {
-		case vaultengine.Folder:
-			removeValues(r)
-		case map[string]interface{}:
-			removeValues(r)
-		default:
-			exportData[k] = "********"
+// maskValues replaces every secret value with a mask, keeping only the
+// paths and the key structure. Any value that is not a nested object is
+// masked, whatever its type: an unexpected type must never end up printed.
+func maskValues(doc *exportfile.Document) {
+	for _, s := range doc.Secrets {
+		maskMap(s.Data)
+		// Custom metadata is not secret data, but it can hold notes that
+		// are just as sensitive: hide its values too.
+		if s.Metadata != nil {
+			for k := range s.Metadata.CustomMetadata {
+				s.Metadata.CustomMetadata[k] = "********"
+			}
 		}
+	}
+}
+
+func maskMap(m map[string]interface{}) {
+	for k, v := range m {
+		if nested, ok := v.(map[string]interface{}); ok {
+			maskMap(nested)
+			continue
+		}
+		m[k] = "********"
 	}
 }
