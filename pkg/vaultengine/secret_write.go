@@ -8,12 +8,11 @@ import (
 	"strings"
 )
 
-// SecretWrite writes one secret to Vault. It prints the outcome and returns
-// an error when the secret was not written. Messages never include secret
-// values.
+// SecretWrite writes one secret to Vault. It prints a line to stdout when
+// the secret was written and returns an error naming the path when it was
+// not. Messages never include secret values.
 func (client *Client) SecretWrite(path string, data map[string]interface{}) error {
 	if err := ValidateSecretPath(path); err != nil {
-		fmt.Printf("Error while writing secret. %s\n", err)
 		return err
 	}
 
@@ -32,7 +31,6 @@ func (client *Client) SecretWrite(path string, data map[string]interface{}) erro
 	if jsonVal, ok := data["json-object"]; ok {
 		obj, err := parseJSONObject(jsonVal)
 		if err != nil {
-			fmt.Printf("Error while writing secret to path [%s]. %s\n", path, err)
 			return fmt.Errorf("secret path [%s]: %w", path, err)
 		}
 		secretData = obj
@@ -47,7 +45,6 @@ func (client *Client) SecretWrite(path string, data map[string]interface{}) erro
 	// Vault API errors do not echo the request body, so they are safe to show.
 	_, err := client.vc.Logical().Write(finalPath, finalData)
 	if err != nil {
-		fmt.Printf("Error while writing secret. %s\n", err)
 		return fmt.Errorf("unable to write secret path [%s]: %w", path, err)
 	}
 	fmt.Printf("Secret successfully written to Vault [%s] using path [%s]\n", client.addr, path)

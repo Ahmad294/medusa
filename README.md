@@ -166,6 +166,8 @@ Medusa export will take a [vault path] with [flags]
   -s, --signing-key string   Your RSA private key used to sign the encrypted file (PEM, at least 3072 bits)
 ```
 
+If the token cannot read some secrets or folders, the export reads everything else, then fails with a list of every path it could not read and writes nothing. A partial export is never produced. Errors go to stderr, so stdout carries only exported data.
+
 Example:
 
 ```

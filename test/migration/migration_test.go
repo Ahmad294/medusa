@@ -195,6 +195,16 @@ func cases() []testCase {
 			seed: seedSecrets(map[string]string{"app/db": `{"user":"u","password":"p"}`}),
 			run:  encryptedRoundTrip,
 		},
+		{
+			name: "unreadable", mount: "secret", kv: 2, formats: []string{"yaml"},
+			seed: seedSecrets(map[string]string{"ok": `{"k":"v"}`, "no1": `{"k":"v"}`, "no2": `{"k":"v"}`}),
+			run:  unreadable,
+		},
+		{
+			name: "errors-to-stderr", mount: "secret", kv: 2, formats: []string{"yaml"},
+			seed: func(*testing.T, *env, *testCase, string) {},
+			run:  errorsToStderr,
+		},
 
 		// --- Known bugs on main. Each states the correct behaviour. ---
 		{
@@ -270,18 +280,6 @@ func cases() []testCase {
 			seed: seedSecrets(map[string]string{"only": `{"k":"single-value"}`}),
 			run:  singleSecret,
 			bug:  &knownBug{finding: 10, fixedBy: "PR 3", symptoms: []string{"export failed"}},
-		},
-		{
-			name: "unreadable", mount: "secret", kv: 2, formats: []string{"yaml"},
-			seed: seedSecrets(map[string]string{"ok": `{"k":"v"}`, "no1": `{"k":"v"}`, "no2": `{"k":"v"}`}),
-			run:  unreadable,
-			bug:  &knownBug{finding: 9, fixedBy: "PR 2", symptoms: []string{"does not name"}},
-		},
-		{
-			name: "errors-to-stderr", mount: "secret", kv: 2, formats: []string{"yaml"},
-			seed: func(*testing.T, *env, *testCase, string) {},
-			run:  errorsToStderr,
-			bug:  &knownBug{finding: 12, fixedBy: "PR 2", symptoms: []string{"error written to stdout", "usage text printed"}},
 		},
 		{
 			name: "existing-target", mount: "secret", kv: 2,

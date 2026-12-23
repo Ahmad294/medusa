@@ -66,10 +66,10 @@ The findings are numbered as in the phase 2 plan:
 | 6 | `null` becomes `""` | PR 4 |
 | 7 | A key named `json-object` breaks the import or replaces the whole secret | PR 4 |
 | 8 | KV v2 metadata (custom_metadata, max_versions, delete_version_after) is lost | PR 7 |
-| 9 | One unreadable secret aborts the export without naming all unreadable paths | PR 2 |
+| 9 | One unreadable secret aborts the export without naming all unreadable paths | PR 2 (fixed) |
 | 10 | A single secret cannot be exported | PR 3 |
 | 11 | Import overwrites existing secrets in the target | PR 6 |
-| 12 | Errors go to stdout, followed by the usage text | PR 2 |
+| 12 | Errors go to stdout, followed by the usage text | PR 2 (fixed) |
 
 KV v2 in Vault 1.18 itself rounds integers above 2^53 when it stores them,
 so they cannot be migrated exactly from any KV v2 source. The `big-int-kv2`
