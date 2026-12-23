@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/jonasvinther/medusa/pkg/importer"
@@ -14,7 +15,7 @@ func init() {
 	rootCmd.AddCommand(importCmd)
 	importCmd.PersistentFlags().BoolP("decrypt", "d", false, "Decrypt the Vault data before importing")
 	addDecryptFlags(importCmd)
-	importCmd.PersistentFlags().StringP("engine-type", "m", "kv2", "Specify the secret engine type [kv1|kv2]")
+	addEngineTypeFlag(importCmd)
 }
 
 var importCmd = &cobra.Command{
@@ -25,7 +26,6 @@ var importCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
 		file := args[1]
-		engineType, _ := cmd.Flags().GetString("engine-type")
 		doDecrypt, _ := cmd.Flags().GetBool("decrypt")
 
 		client, err := newVaultClient(cmd)
@@ -34,14 +34,10 @@ var importCmd = &cobra.Command{
 		}
 		defer closeVaultClient(cmd, client)
 
-		engine, prefix, err := client.MountpathSplitPrefix(path)
+		_, prefix, err := useMount(cmd, client, path)
 		if err != nil {
-			fmt.Println(err)
 			return err
 		}
-
-		client.UseEngine(engine)
-		client.SetEngineType(engineType)
 
 		var parsedYaml importer.ParsedYaml
 
@@ -49,14 +45,12 @@ var importCmd = &cobra.Command{
 			// Decrypt the data before parsing
 			decryptedData, err := decryptFileWithFlags(cmd, file)
 			if err != nil {
-				fmt.Println(err)
 				return err
 			}
 
 			// Import and parse the data
 			parsedYaml, err = importer.Import(decryptedData)
 			if err != nil {
-				fmt.Println(err)
 				return err
 			}
 		} else {
@@ -66,14 +60,12 @@ var importCmd = &cobra.Command{
 				// Read unencrypted data from stdin
 				data, err = importer.ReadLimited(cmd.InOrStdin())
 				if err != nil {
-					fmt.Println(err)
 					return err
 				}
 			} else {
 				// Read unencrypted data from file
 				data, err = importer.ReadFromFile(file)
 				if err != nil {
-					fmt.Println(err)
 					return err
 				}
 			}
@@ -81,7 +73,6 @@ var importCmd = &cobra.Command{
 			// Import and parse the data
 			parsedYaml, err = importer.Import(data)
 			if err != nil {
-				fmt.Println(err)
 				return err
 			}
 		}
@@ -99,15 +90,17 @@ var importCmd = &cobra.Command{
 
 		// Write the parsed yaml to Vault using the Vault engine. A failed
 		// write does not stop the others, but makes the import fail, so a
-		// partial migration is never reported as a success.
-		failed := 0
+		// partial migration is never reported as a success. Every failed
+		// path is listed.
+		var failed []string
 		for path, value := range targets {
 			if err := client.SecretWrite(path, value); err != nil {
-				failed++
+				failed = append(failed, err.Error())
 			}
 		}
-		if failed > 0 {
-			return fmt.Errorf("%d of %d secrets failed to import", failed, len(targets))
+		if len(failed) > 0 {
+			sort.Strings(failed)
+			return fmt.Errorf("%d of %d secrets failed to import:\n  %s", len(failed), len(targets), strings.Join(failed, "\n  "))
 		}
 
 		return nil

@@ -30,7 +30,9 @@
 
 ## About
 Medusa is a cli tool currently for importing and exporting a json or yaml file into HashiCorp Vault.
-Medusa currently supports kv1 and kv2 Vault secret engines.
+Medusa currently supports kv1 and kv2 Vault secret engines. It works with HashiCorp Vault and OpenBao.
+
+Medusa asks the server which mount a path belongs to and whether it is KV v1 or v2, so `--engine-type` is not needed. If you pass it, it must match the mount, otherwise Medusa stops before reading or writing anything. If the server cannot tell Medusa the mount (for example because the token has no access to the path), Medusa stops with an error rather than guessing.
 
 ## Security
 Medusa handles Vault tokens and plaintext secrets. It is secure by default:
@@ -125,7 +127,7 @@ Usage:
   Flags:
       --allow-legacy-unsigned   Accept legacy unsigned encrypted files, whose origin cannot be verified (unsafe)
   -d, --decrypt                 Decrypt the Vault data before importing
-  -m, --engine-type string      Specify the secret engine type [kv1|kv2] (default "kv2")
+  -m, --engine-type string      KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
   -h, --help                    help for import
   -p, --private-key string      Your RSA private key used to decrypt (PEM)
       --verify-key string       Signer's RSA public key used to verify the encrypted file (PEM)
@@ -158,13 +160,15 @@ Medusa export will take a [vault path] with [flags]
   Flags:
       --display-keys-only    Display only keys of secrets but not their values
   -e, --encrypt              Encrypt the exported Vault data
-  -m, --engine-type string   Specify the secret engine type [kv1|kv2] (default "kv2")
+  -m, --engine-type string   KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
   -f, --format string        Specify the export format [yaml|json] (default "yaml")
   -h, --help                 help for export
   -o, --output string        Write to file instead of stdout
   -p, --public-key string    Recipient's RSA public key (PEM, at least 3072 bits)
   -s, --signing-key string   Your RSA private key used to sign the encrypted file (PEM, at least 3072 bits)
 ```
+
+The path can be a folder or a single secret. If the token cannot read some secrets or folders, the export reads everything else, then fails with a list of every path it could not read and writes nothing. A partial export is never produced. Errors go to stderr, so stdout carries only exported data.
 
 Example:
 
@@ -198,7 +202,7 @@ Medusa delete will take a [vault path] with [flags]
 ```
   Flags:
   -y, --auto-approve         Skip interactive approval of plan before deletion
-  -m, --engine-type string   Specify the secret engine type [kv1|kv2] (default "kv2")
+  -m, --engine-type string   KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
   -h, --help                 help for delete
 ```
 
@@ -314,6 +318,8 @@ Medusa uses only FIPS-approved algorithms. To run them in Go's validated FIPS 14
 
 ## Help
 To test out `medusa` on your laptop, `scripts/start-vault.sh` starts a local Vault dev server with TLS on `127.0.0.1` and writes `~/.medusa/config.yaml` with its address, CA certificate and a random root token. An existing config file is backed up first.
+
+To check a full migration from HashiCorp Vault to OpenBao, `test/migration/run.sh` runs the end-to-end migration test against throwaway dev servers. See [test/migration/README.md](test/migration/README.md).
 
 ```
 Usage:

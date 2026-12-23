@@ -104,39 +104,74 @@ func (client *Client) UseEngine(engine string) {
 	client.engine = engine
 }
 
-func (client *Client) MountpathSplitPrefix(path string) (string, string, error) {
-	// Split Engine mountpath from path
+// KV engine versions, as used by --engine-type.
+const (
+	KV1 = "kv1"
+	KV2 = "kv2"
+)
 
-	r := client.vc.NewRequest("GET", "/v1/sys/internal/ui/mounts/"+path)
-	resp, err := client.vc.RawRequest(r)
-	if resp != nil {
-		defer resp.Body.Close()
+// Mount is the secrets engine mount that holds a path.
+type Mount struct {
+	// Path is the mount path without a trailing slash, e.g. "team/kv".
+	Path string
+	// Version is KV1 or KV2.
+	Version string
+}
+
+// LookupMount asks the server which mount holds path and which KV version
+// it uses, and returns the mount and the rest of the path below it (ending
+// in "/"). Both HashiCorp Vault and OpenBao answer this through
+// sys/internal/ui/mounts, for any token that has access to the path.
+//
+// It never guesses: if the lookup fails, or the mount is not a KV engine,
+// it returns an error. Writing with the wrong KV version reports success
+// while storing data at the wrong place.
+func (client *Client) LookupMount(path string) (Mount, string, error) {
+	path = strings.TrimPrefix(path, "/")
+	if err := ValidateSecretPath(path); err != nil {
+		return Mount{}, "", err
 	}
+
+	secret, err := client.vc.Logical().Read("sys/internal/ui/mounts/" + path)
 	if err != nil {
-		// any 404 indicates k/v v1
-		if resp != nil && resp.StatusCode == 404 {
-			return "", path, nil
-		}
-		return "", "", err
+		return Mount{}, "", fmt.Errorf("unable to find the mount for %q: %s", path, describeError(err))
+	}
+	if secret == nil || secret.Data == nil {
+		return Mount{}, "", fmt.Errorf("unable to find the mount for %q: empty response from the server", path)
 	}
 
-	secret, err := vault.ParseSecret(resp.Body)
-	if err != nil {
-		return "", "", err
-	}
-	if secret == nil {
-		return "", "", errors.New("nil response from pre-flight request")
-	}
-	var mountPath string
-	if mountPathRaw, ok := secret.Data["path"]; ok {
-		mountPath = mountPathRaw.(string)
-	}
-
+	mountPath, _ := secret.Data["path"].(string)
 	mountPath = strings.TrimSuffix(mountPath, "/")
-	suffix := strings.Replace(path, mountPath, "", 1)
-	suffix = EnsureFolder(strings.TrimPrefix(suffix, "/"))
+	if mountPath == "" || (path != mountPath && !strings.HasPrefix(path, mountPath+"/")) {
+		return Mount{}, "", fmt.Errorf("unable to find the mount for %q: the server returned mount %q", path, mountPath)
+	}
 
-	return mountPath, suffix, nil
+	version, err := kvVersion(secret.Data)
+	if err != nil {
+		return Mount{}, "", fmt.Errorf("mount %s/: %w", mountPath, err)
+	}
+
+	rest := strings.TrimPrefix(strings.TrimPrefix(path, mountPath), "/")
+	return Mount{Path: mountPath, Version: version}, EnsureFolder(rest), nil
+}
+
+// kvVersion reads the KV version from a sys/internal/ui/mounts response.
+// KV v1 mounts report version "1", or no version at all when they were
+// enabled without one.
+func kvVersion(data map[string]interface{}) (string, error) {
+	engineType, _ := data["type"].(string)
+	if engineType != "kv" && engineType != "generic" {
+		return "", fmt.Errorf("is a %q secrets engine, not a KV store", engineType)
+	}
+	options, _ := data["options"].(map[string]interface{})
+	switch v, _ := options["version"].(string); v {
+	case "", "1":
+		return KV1, nil
+	case "2":
+		return KV2, nil
+	default:
+		return "", fmt.Errorf("unsupported KV version %q", v)
+	}
 }
 
 // Address returns the address of the Vault server the client talks to.
@@ -198,7 +233,7 @@ func IsLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// SetEngineType defines which vault secret engine type that is being used
+// SetEngineType defines which KV version the client uses: KV1 or KV2.
 func (client *Client) SetEngineType(engineType string) {
 	client.engineType = engineType
 }

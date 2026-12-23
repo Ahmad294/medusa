@@ -2,12 +2,17 @@ package vaultengine
 
 import (
 	"encoding/json"
-	"log"
+	"errors"
 	"reflect"
 )
 
-// SecretRead is used for reading a secret from a Vault instance
-func (client *Client) SecretRead(path string) map[string]interface{} {
+// ErrSecretNotFound means that no secret exists at the path read.
+var ErrSecretNotFound = errors.New("no secret found")
+
+// SecretRead reads one secret. It returns nil and no error when the latest
+// version of a KV v2 secret is deleted or destroyed: such a secret has no
+// readable value. Errors never include secret values.
+func (client *Client) SecretRead(path string) (map[string]interface{}, error) {
 	infix := "/data/"
 
 	if client.engineType == "kv1" {
@@ -18,32 +23,25 @@ func (client *Client) SecretRead(path string) map[string]interface{} {
 
 	secret, err := client.vc.Logical().Read(finalPath)
 	if err != nil {
-		log.Fatalf("%v", err)
+		return nil, err
 	}
 
 	if secret == nil {
-		log.Fatalf("No secret found using path [%s] on Vault instance [%s]. Medusa will terminate now.", path, client.addr)
+		return nil, ErrSecretNotFound
 	}
 
 	// kv1
 	if client.engineType == "kv1" {
-		return secret.Data
+		return secret.Data, nil
 	}
 
 	// kv2
 	m, ok := secret.Data["data"].(map[string]interface{})
 	if !ok {
-		// If we are using the kv2 secret engine and the current version
-		// of the secret has been deleted we return nil because there are
-		// no active version of the secret
-		metadata := secret.Data["metadata"].(map[string]interface{})
-		if metadata["destroyed"] == true ||
-			metadata["deleted"] != "" {
-			return nil
-		} else {
-			// Never log the secret data itself, only where it came from.
-			log.Printf("Error while reading secret: unexpected data format at path [%s]\n", finalPath)
+		if latestVersionDeleted(secret.Data["metadata"]) {
+			return nil, nil
 		}
+		return nil, errors.New("unexpected data format")
 	}
 
 	// Some secrets are not in the default key/value format.
@@ -52,19 +50,9 @@ func (client *Client) SecretRead(path string) map[string]interface{} {
 	stringifyJSON := false
 	for _, element := range m {
 		if element != nil {
-			rt := reflect.TypeOf(element)
-			switch rt.Kind() {
-			case reflect.Slice:
-				// fmt.Println(k, "is a slice with element type", rt.Elem())
+			switch reflect.TypeOf(element).Kind() {
+			case reflect.Slice, reflect.Array, reflect.Map:
 				stringifyJSON = true
-			case reflect.Array:
-				// fmt.Println(k, "is an array with element type", rt.Elem())
-				stringifyJSON = true
-			case reflect.Map:
-				// fmt.Println(k, "is a map with element type", rt.Elem())
-				stringifyJSON = true
-			default:
-
 			}
 		}
 	}
@@ -72,12 +60,25 @@ func (client *Client) SecretRead(path string) map[string]interface{} {
 	if stringifyJSON {
 		out, err := json.Marshal(m)
 		if err != nil {
-			panic(err)
+			// The marshal error is not included: it can quote a value.
+			return nil, errors.New("unable to encode the secret as JSON")
 		}
-		tmp := make(map[string]interface{})
-		tmp["json-object"] = string(out)
-		m = tmp
+		m = map[string]interface{}{"json-object": string(out)}
 	}
 
-	return m
+	return m, nil
+}
+
+// latestVersionDeleted reports whether KV v2 metadata says that the version
+// read is deleted (deletion_time is set) or destroyed.
+func latestVersionDeleted(metadata interface{}) bool {
+	md, ok := metadata.(map[string]interface{})
+	if !ok {
+		return false
+	}
+	if destroyed, _ := md["destroyed"].(bool); destroyed {
+		return true
+	}
+	deletion, _ := md["deletion_time"].(string)
+	return deletion != ""
 }
