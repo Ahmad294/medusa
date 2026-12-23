@@ -39,53 +39,49 @@ var importCmd = &cobra.Command{
 			return err
 		}
 
-		var parsedYaml importer.ParsedYaml
+		var data []byte
+		switch {
+		case doDecrypt:
+			data, err = decryptFileWithFlags(cmd, file)
+		case file == "-":
+			data, err = importer.ReadLimited(cmd.InOrStdin())
+		default:
+			data, err = importer.ReadFromFile(file)
+		}
+		if err != nil {
+			return err
+		}
 
-		if doDecrypt {
-			// Decrypt the data before parsing
-			decryptedData, err := decryptFileWithFlags(cmd, file)
-			if err != nil {
-				return err
-			}
+		plan, err := importer.Parse(data)
+		if err != nil {
+			return err
+		}
 
-			// Import and parse the data
-			parsedYaml, err = importer.Import(decryptedData)
-			if err != nil {
-				return err
-			}
-		} else {
-			var data []byte
-
-			if file == "-" {
-				// Read unencrypted data from stdin
-				data, err = importer.ReadLimited(cmd.InOrStdin())
-				if err != nil {
-					return err
-				}
-			} else {
-				// Read unencrypted data from file
-				data, err = importer.ReadFromFile(file)
-				if err != nil {
-					return err
-				}
-			}
-
-			// Import and parse the data
-			parsedYaml, err = importer.Import(data)
-			if err != nil {
-				return err
-			}
+		for _, s := range plan.Skipped {
+			warn(cmd, "left out by the export, not imported: %s (%s)", s.Path, s.Reason)
 		}
 
 		// Validate every destination before writing anything, so a crafted
 		// file is rejected as a whole instead of being partially imported.
-		targets := make(map[string]map[string]interface{}, len(parsedYaml))
-		for path, value := range parsedYaml {
+		targets := make(map[string]map[string]interface{}, len(plan.Secrets))
+		for path, value := range plan.Secrets {
 			path = prefix + strings.TrimPrefix(path, "/")
 			if err := vaultengine.ValidateSecretPath(path); err != nil {
 				return fmt.Errorf("refusing to import: %w", err)
 			}
 			targets[path] = value
+		}
+		paths := make([]string, 0, len(targets))
+		for path := range targets {
+			paths = append(paths, path)
+		}
+		sort.Strings(paths)
+
+		// Legacy files carry nested values as a "json-object" string;
+		// current files carry every value exactly as it is.
+		write := client.WriteSecret
+		if plan.Legacy {
+			write = client.SecretWrite
 		}
 
 		// Write the parsed yaml to Vault using the Vault engine. A failed
@@ -93,13 +89,12 @@ var importCmd = &cobra.Command{
 		// partial migration is never reported as a success. Every failed
 		// path is listed.
 		var failed []string
-		for path, value := range targets {
-			if err := client.SecretWrite(path, value); err != nil {
+		for _, path := range paths {
+			if err := write(path, targets[path]); err != nil {
 				failed = append(failed, err.Error())
 			}
 		}
 		if len(failed) > 0 {
-			sort.Strings(failed)
 			return fmt.Errorf("%d of %d secrets failed to import:\n  %s", len(failed), len(targets), strings.Join(failed, "\n  "))
 		}
 

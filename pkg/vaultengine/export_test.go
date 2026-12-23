@@ -34,9 +34,9 @@ func newPartlyDeniedClient(t *testing.T) *Client {
 func TestExportListsEveryUnreadablePath(t *testing.T) {
 	client := newPartlyDeniedClient(t)
 
-	folder, err := client.FolderExport("a/")
-	if folder != nil {
-		t.Fatalf("a failed export must not return data, got %v", folder)
+	doc, err := client.Export("a/")
+	if doc != nil {
+		t.Fatalf("a failed export must not return data, got %+v", doc)
 	}
 	var readErrs ReadErrors
 	if !errors.As(err, &readErrs) {
@@ -74,7 +74,7 @@ func TestExportStillRefusesMaliciousKeyWhenReadsFail(t *testing.T) {
 		w.Write([]byte(`{"errors":["permission denied"]}`))
 	})
 
-	_, err := client.FolderExport("a/")
+	_, err := client.Export("a/")
 	if err == nil || !strings.Contains(err.Error(), "refusing key") {
 		t.Fatalf("expected the malicious key to be refused, got %v", err)
 	}

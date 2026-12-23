@@ -227,27 +227,22 @@ func cases() []testCase {
 			seed: seedSecrets(map[string]string{"app/cfg": `{"pw":"kv1-value"}`}),
 			run:  engineTypeMismatch,
 		},
-
-		// --- Known bugs on main. Each states the correct behaviour. ---
 		{
 			// KV v1 stores numbers exactly. The YAML export turns integers
 			// beyond the int64 range into floats; JSON keeps them.
 			name: "big-int-kv1", mount: "kv1", kv: 1,
 			seed: seedSecrets(map[string]string{"s": `{"big":12345678901234567890,"above_2_53":9007199254740993}`}),
 			run:  roundTrip([]string{"-m", "kv1"}, []string{"-m", "kv1"}),
-			bug:  &knownBug{finding: 5, fixedBy: "PR 4", symptoms: []string{"different value at s:"}, formats: []string{"yaml"}},
 		},
 		{
 			name: "null", mount: "secret", kv: 2,
 			seed: seedSecrets(map[string]string{"s": `{"n":null,"k":"v"}`}),
 			run:  roundTrip(nil, nil),
-			bug:  &knownBug{finding: 6, fixedBy: "PR 4", symptoms: []string{"different value at s:"}},
 		},
 		{
 			name: "empty-secret", mount: "secret", kv: 2,
 			seed: seedSecrets(map[string]string{"empty": `{}`, "full": `{"k":"v"}`}),
 			run:  roundTrip(nil, nil),
-			bug:  &knownBug{finding: 2, fixedBy: "PR 4", symptoms: []string{"missing in target: empty"}},
 		},
 		{
 			name: "folder-collision", mount: "secret", kv: 2,
@@ -256,19 +251,16 @@ func cases() []testCase {
 				"both/child": `{"z":"in-child"}`,
 			}),
 			run: roundTrip(nil, nil),
-			bug: &knownBug{finding: 4, fixedBy: "PR 4", symptoms: []string{"missing in target: both/child"}},
 		},
 		{
 			name: "json-object-invalid", mount: "secret", kv: 2,
 			seed: seedSecrets(map[string]string{"s": `{"json-object":"not json","other":"x"}`}),
 			run:  roundTrip(nil, nil),
-			bug:  &knownBug{finding: 7, fixedBy: "PR 4", symptoms: []string{"import failed"}},
 		},
 		{
 			name: "json-object-valid", mount: "secret", kv: 2,
 			seed: seedSecrets(map[string]string{"s": `{"json-object":"{\"a\":1}","other":"x"}`}),
 			run:  roundTrip(nil, nil),
-			bug:  &knownBug{finding: 7, fixedBy: "PR 4", symptoms: []string{"different value at s:"}},
 		},
 		{
 			name: "soft-deleted", mount: "secret", kv: 2,
@@ -281,8 +273,15 @@ func cases() []testCase {
 				}
 			},
 			run: softDeleted,
-			bug: &knownBug{finding: 3, fixedBy: "PR 4", symptoms: []string{"not reported"}},
 		},
+		{
+			// An export file written by Medusa before format version 2.
+			name: "legacy-file", mount: "secret", kv: 2, formats: []string{"yaml"},
+			seed: func(*testing.T, *env, *testCase, string) {},
+			run:  legacyFile,
+		},
+
+		// --- Known bugs on main. Each states the correct behaviour. ---
 		{
 			name: "existing-target", mount: "secret", kv: 2,
 			seed: seedSecrets(map[string]string{"s": `{"v":"from-source"}`, "new": `{"v":"n"}`}),
@@ -434,6 +433,44 @@ func engineTypeMismatch(t *testing.T, e *env, c *testCase, root, format string) 
 	}
 	if stray := readTree(t, &e.dst, c.mount, 1, "data/"+root); len(stray) > 0 {
 		ps = append(ps, "secrets were written below data/ despite the mismatch")
+	}
+	return ps.err()
+}
+
+// legacyFile imports a nested file in the format Medusa wrote before
+// format version 2, including a "json-object" entry, which in that format
+// holds a whole secret as a JSON string.
+func legacyFile(t *testing.T, e *env, c *testCase, root, format string) error {
+	nested := map[string]interface{}{
+		"app": map[string]interface{}{"db": map[string]interface{}{"user": "u", "port": 5432}},
+		"jo":  map[string]interface{}{"json-object": `{"a":{"b":1},"list":[1,"x"]}`},
+	}
+	parts := strings.Split(root, "/")
+	for i := len(parts) - 1; i >= 0; i-- {
+		nested = map[string]interface{}{parts[i]: nested}
+	}
+	body, err := json.Marshal(nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "legacy.json")
+	if err := os.WriteFile(file, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := importFile(t, e, c.mount, file); err != nil {
+		return err
+	}
+	var ps problems
+	for p, want := range map[string]string{
+		"app/db": `{"user":"u","port":5432}`,
+		"jo":     `{"a":{"b":1},"list":[1,"x"]}`,
+	} {
+		got, ok := readKV(t, &e.dst, c.mount, c.kv, root+"/"+p)
+		if !ok {
+			ps = append(ps, "missing in target: "+p)
+		} else if !reflect.DeepEqual(got, mustJSON(t, want)) {
+			ps = append(ps, fmt.Sprintf("different value at %s: want %s, target %s", p, want, toJSON(got)))
+		}
 	}
 	return ps.err()
 }

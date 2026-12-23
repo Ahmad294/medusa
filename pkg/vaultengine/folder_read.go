@@ -28,6 +28,9 @@ func (client *Client) FolderRead(path string) ([]interface{}, error) {
 		return nil, fmt.Errorf("%w using path [%s] on Vault instance [%s]", ErrNoKeys, finalPath, client.addr)
 	}
 
-	keys := secret.Data["keys"].([]interface{})
+	keys, ok := secret.Data["keys"].([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("unexpected LIST response for path [%s]: no list of keys", finalPath)
+	}
 	return keys, nil
 }

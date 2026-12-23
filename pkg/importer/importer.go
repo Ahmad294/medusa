@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"regexp"
 
+	"github.com/jonasvinther/medusa/pkg/exportfile"
 	"gopkg.in/yaml.v2"
 )
 
@@ -16,7 +17,40 @@ type RawYaml map[interface{}]interface{}
 // The format will be: map["path/to/secret"]["secret_key"]=interface{}
 type ParsedYaml map[string]map[string]interface{}
 
-// Import parses the byte stream into yaml struct.
+// Plan is what an import file asks to write.
+type Plan struct {
+	// Legacy is true for an unversioned nested export. Its secrets must be
+	// written with the legacy "json-object" handling.
+	Legacy bool
+	// Secrets maps a path below the import prefix to the secret's data.
+	Secrets map[string]map[string]interface{}
+	// Skipped lists secrets the export left out, such as deleted ones.
+	Skipped []exportfile.Skipped
+}
+
+// Parse reads an export file: the current versioned format, or a legacy
+// nested file as written by earlier Medusa versions.
+func Parse(data []byte) (*Plan, error) {
+	doc, err := exportfile.Unmarshal(data)
+	if errors.Is(err, exportfile.ErrNotVersioned) {
+		legacy, err := Import(data)
+		if err != nil {
+			return nil, err
+		}
+		return &Plan{Legacy: true, Secrets: legacy}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("invalid export file: %w", err)
+	}
+
+	plan := &Plan{Secrets: make(map[string]map[string]interface{}, len(doc.Secrets)), Skipped: doc.Skipped}
+	for _, s := range doc.Secrets {
+		plan.Secrets[s.Path] = s.Data
+	}
+	return plan, nil
+}
+
+// Import parses a legacy nested export into a map from path to data.
 // The go yaml library is able to handle both yaml and json
 func Import(byteValue []byte) (parsedYaml ParsedYaml, err error) {
 	// Create objects for the the two data types
@@ -27,6 +61,12 @@ func Import(byteValue []byte) (parsedYaml ParsedYaml, err error) {
 	err = yaml.Unmarshal(byteValue, &rawYaml)
 	if err != nil {
 		return nil, redactYAMLError(err)
+	}
+
+	// A versioned file that the strict reader could not parse must not be
+	// read as a nested legacy file: "medusa_export" would become a secret.
+	if _, versioned := rawYaml["medusa_export"]; versioned {
+		return nil, errors.New("invalid export file: it has a format version but is not valid (details withheld: they may contain secret values)")
 	}
 
 	// Parse the yaml data using a recursive loop

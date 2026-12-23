@@ -1,18 +1,26 @@
 package vaultengine
 
 import (
-	"encoding/json"
 	"errors"
-	"reflect"
 )
 
 // ErrSecretNotFound means that no secret exists at the path read.
 var ErrSecretNotFound = errors.New("no secret found")
 
-// SecretRead reads one secret. It returns nil and no error when the latest
-// version of a KV v2 secret is deleted or destroyed: such a secret has no
-// readable value. Errors never include secret values.
-func (client *Client) SecretRead(path string) (map[string]interface{}, error) {
+// Reasons for which ReadSecret returns no data.
+const (
+	SkipDeleted   = "latest version is deleted"
+	SkipDestroyed = "latest version is destroyed"
+)
+
+// ReadSecret reads one secret and returns its data exactly as the server
+// returned it: nested objects, lists, numbers (as json.Number) and null
+// values are kept as they are, and an empty secret is an empty map.
+//
+// When the latest version of a KV v2 secret is deleted or destroyed, the
+// secret has no readable value: ReadSecret returns no data and skip says
+// why. Errors never include secret values.
+func (client *Client) ReadSecret(path string) (data map[string]interface{}, skip string, err error) {
 	infix := "/data/"
 
 	if client.engineType == "kv1" {
@@ -23,62 +31,44 @@ func (client *Client) SecretRead(path string) (map[string]interface{}, error) {
 
 	secret, err := client.vc.Logical().Read(finalPath)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	if secret == nil {
-		return nil, ErrSecretNotFound
+		return nil, "", ErrSecretNotFound
 	}
 
 	// kv1
 	if client.engineType == "kv1" {
-		return secret.Data, nil
+		if secret.Data == nil {
+			return map[string]interface{}{}, "", nil
+		}
+		return secret.Data, "", nil
 	}
 
 	// kv2
 	m, ok := secret.Data["data"].(map[string]interface{})
 	if !ok {
-		if latestVersionDeleted(secret.Data["metadata"]) {
-			return nil, nil
+		if reason := deletedReason(secret.Data["metadata"]); reason != "" {
+			return nil, reason, nil
 		}
-		return nil, errors.New("unexpected data format")
+		return nil, "", errors.New("unexpected data format")
 	}
-
-	// Some secrets are not in the default key/value format.
-	// We need to test every secret to verify if it differs from
-	// the default key/value format.
-	stringifyJSON := false
-	for _, element := range m {
-		if element != nil {
-			switch reflect.TypeOf(element).Kind() {
-			case reflect.Slice, reflect.Array, reflect.Map:
-				stringifyJSON = true
-			}
-		}
-	}
-
-	if stringifyJSON {
-		out, err := json.Marshal(m)
-		if err != nil {
-			// The marshal error is not included: it can quote a value.
-			return nil, errors.New("unable to encode the secret as JSON")
-		}
-		m = map[string]interface{}{"json-object": string(out)}
-	}
-
-	return m, nil
+	return m, "", nil
 }
 
-// latestVersionDeleted reports whether KV v2 metadata says that the version
-// read is deleted (deletion_time is set) or destroyed.
-func latestVersionDeleted(metadata interface{}) bool {
+// deletedReason says whether KV v2 metadata marks the version read as
+// destroyed or deleted (deletion_time is set). It is empty otherwise.
+func deletedReason(metadata interface{}) string {
 	md, ok := metadata.(map[string]interface{})
 	if !ok {
-		return false
+		return ""
 	}
 	if destroyed, _ := md["destroyed"].(bool); destroyed {
-		return true
+		return SkipDestroyed
 	}
-	deletion, _ := md["deletion_time"].(string)
-	return deletion != ""
+	if deletion, _ := md["deletion_time"].(string); deletion != "" {
+		return SkipDeleted
+	}
+	return ""
 }

@@ -1,9 +1,9 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 
+	"github.com/jonasvinther/medusa/pkg/exportfile"
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 
 	"github.com/spf13/cobra"
@@ -31,6 +31,11 @@ var exportCmd = &cobra.Command{
 		output, _ := cmd.Flags().GetString("output")
 		keysOnly, _ := cmd.Flags().GetBool("display-keys-only")
 
+		// Check the format before reading any secret.
+		if exportFormat != "yaml" && exportFormat != "json" {
+			return fmt.Errorf("invalid export format %q: available formats are yaml and json", exportFormat)
+		}
+
 		client, err := newVaultClient(cmd)
 		if err != nil {
 			return err
@@ -42,30 +47,21 @@ var exportCmd = &cobra.Command{
 			return err
 		}
 
-		exportData, err := client.FolderExport(path)
-		if errors.Is(err, vaultengine.ErrNoKeys) {
-			// Not a folder: export it as a single secret, if it is one.
-			exportData, err = client.SecretExport(path)
-		}
+		doc, err := client.Export(path)
 		if err != nil {
 			return err
 		}
 
+		// Secrets left out are reported, so nothing disappears silently.
+		for _, s := range doc.Skipped {
+			warn(cmd, "not exported: %s (%s); it is listed under \"skipped\" in the export", client.DisplayPath(s.Path), s.Reason)
+		}
+
 		if keysOnly {
-			removeValues(exportData)
+			maskValues(doc)
 		}
 
-		// Convert export to json or yaml
-		var data []byte
-		switch exportFormat {
-		case "json":
-			data, err = vaultengine.ConvertToJSON(exportData)
-		case "yaml":
-			data, err = vaultengine.ConvertToYaml(exportData)
-		default:
-			err = fmt.Errorf("invalid export format %q: available formats are yaml and json", exportFormat)
-		}
-
+		data, err := exportfile.Marshal(doc, exportFormat)
 		if err != nil {
 			return err
 		}
@@ -86,7 +82,7 @@ var exportCmd = &cobra.Command{
 			}
 		} else {
 			if output == "" {
-				fmt.Println(string(data))
+				fmt.Print(string(data))
 			} else {
 				err = vaultengine.WriteToFile(output, data)
 				if err != nil {
@@ -99,18 +95,21 @@ var exportCmd = &cobra.Command{
 	},
 }
 
-// removeValues replaces every secret value with a mask, keeping only the
-// folder and key structure. Any value that is not a folder is masked,
-// whatever its type: an unexpected type must never end up printed.
-func removeValues(exportData vaultengine.Folder) {
-	for k, v := range exportData {
-		switch r := v.(type) {
-		case vaultengine.Folder:
-			removeValues(r)
-		case map[string]interface{}:
-			removeValues(r)
-		default:
-			exportData[k] = "********"
+// maskValues replaces every secret value with a mask, keeping only the
+// paths and the key structure. Any value that is not a nested object is
+// masked, whatever its type: an unexpected type must never end up printed.
+func maskValues(doc *exportfile.Document) {
+	for _, s := range doc.Secrets {
+		maskMap(s.Data)
+	}
+}
+
+func maskMap(m map[string]interface{}) {
+	for k, v := range m {
+		if nested, ok := v.(map[string]interface{}); ok {
+			maskMap(nested)
+			continue
 		}
+		m[k] = "********"
 	}
 }

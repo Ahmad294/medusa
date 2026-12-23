@@ -88,48 +88,76 @@ func TestLookupMountRefusesTraversal(t *testing.T) {
 	}
 }
 
-func TestSecretExportNestsUnderFullPath(t *testing.T) {
-	client := newTestClient(t, kv2Response(http.StatusOK,
-		`{"data":{"data":{"k":"v"},"metadata":{"deletion_time":"","destroyed":false}}}`))
+// singleSecretClient answers every LIST with 404 (not a folder) and every
+// read with status and body.
+func singleSecretClient(t *testing.T, status int, body string) *Client {
+	t.Helper()
+	return newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("list") == "true" {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"errors":[]}`))
+			return
+		}
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	})
+}
 
-	got, err := client.SecretExport("app/db/creds/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := ConvertToJSON(got)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"app":{"db":{"creds":{"k":"v"}}}}`
-	if compact := strings.Join(strings.Fields(string(out)), ""); compact != want {
-		t.Fatalf("got %s, want %s", compact, want)
-	}
-
-	top, err := client.SecretExport("top")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := top["top"]; !ok || len(top) != 1 {
-		t.Fatalf("secret at the mount root: got %#v", top)
+func TestExportSingleSecretKeepsFullPath(t *testing.T) {
+	for path, want := range map[string]string{"app/db/creds/": "app/db/creds", "top": "top"} {
+		client := singleSecretClient(t, http.StatusOK, `{"data":{"data":{"k":"v"},"metadata":{"deletion_time":"","destroyed":false}}}`)
+		doc, err := client.Export(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Secrets) != 1 || doc.Secrets[0].Path != want || doc.Secrets[0].Data["k"] != "v" {
+			t.Fatalf("%s: unexpected export %+v", path, doc)
+		}
 	}
 }
 
-func TestSecretExportErrors(t *testing.T) {
+func TestExportSingleDeletedSecretIsSkipped(t *testing.T) {
+	client := singleSecretClient(t, http.StatusNotFound, `{"data":{"data":null,"metadata":{"deletion_time":"2026-01-01T00:00:00Z","destroyed":false}}}`)
+	doc, err := client.Export("app/db/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Secrets) != 0 || len(doc.Skipped) != 1 || doc.Skipped[0].Path != "app/db" || doc.Skipped[0].Reason != SkipDeleted {
+		t.Fatalf("unexpected export %+v", doc)
+	}
+}
+
+func TestExportSingleSecretErrors(t *testing.T) {
 	cases := []struct {
 		name, body string
 		status     int
 		want       string
 	}{
 		{"missing", `{"errors":[]}`, http.StatusNotFound, "neither a folder nor a secret"},
-		{"deleted", `{"data":{"data":null,"metadata":{"deletion_time":"2026-01-01T00:00:00Z","destroyed":false}}}`, http.StatusNotFound, "latest version is deleted or destroyed"},
 		{"denied", `{"errors":["permission denied"]}`, http.StatusForbidden, "secret/app/db: HTTP 403: permission denied"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			client := newTestClient(t, kv2Response(c.status, c.body))
-			if _, err := client.SecretExport("app/db/"); err == nil || !strings.Contains(err.Error(), c.want) {
+			client := singleSecretClient(t, c.status, c.body)
+			if _, err := client.Export("app/db/"); err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("expected %q, got %v", c.want, err)
 			}
 		})
+	}
+}
+
+func TestExportEmptyMount(t *testing.T) {
+	client := singleSecretClient(t, http.StatusNotFound, `{"errors":[]}`)
+	if _, err := client.Export("/"); err == nil || !strings.Contains(err.Error(), "the mount is empty") {
+		t.Fatalf("expected an empty-mount error, got %v", err)
+	}
+}
+
+func TestListWithoutKeysIsAnError(t *testing.T) {
+	// A LIST answer without "keys" used to panic on a type assertion.
+	client := newTestClient(t, kv2Response(http.StatusOK, `{"data":{"something":"else"}}`))
+	if _, err := client.Export("app/"); err == nil || !strings.Contains(err.Error(), "no list of keys") {
+		t.Fatalf("expected an error, got %v", err)
 	}
 }
