@@ -32,7 +32,6 @@ var deleteCmd = &cobra.Command{
 
 		engine, path, err := client.MountpathSplitPrefix(path)
 		if err != nil {
-			fmt.Println(err)
 			return err
 		}
 
@@ -70,9 +69,9 @@ var deleteCmd = &cobra.Command{
 
 		// Perform deletion of the secrets
 		if isApproved {
-			for _, key := range secretPaths {
+			for i, key := range secretPaths {
 				if _, err := client.SecretDelete(key); err != nil {
-					return err
+					return fmt.Errorf("deleted %d of %d secrets, then stopped: %w", i, len(secretPaths), err)
 				}
 			}
 			fmt.Printf("The secrets has now been deleted\n")

@@ -166,6 +166,8 @@ Medusa export will take a [vault path] with [flags]
   -s, --signing-key string   Your RSA private key used to sign the encrypted file (PEM, at least 3072 bits)
 ```
 
+If the token cannot read some secrets or folders, the export reads everything else, then fails with a list of every path it could not read and writes nothing. A partial export is never produced. Errors go to stderr, so stdout carries only exported data.
+
 Example:
 
 ```
@@ -314,6 +316,8 @@ Medusa uses only FIPS-approved algorithms. To run them in Go's validated FIPS 14
 
 ## Help
 To test out `medusa` on your laptop, `scripts/start-vault.sh` starts a local Vault dev server with TLS on `127.0.0.1` and writes `~/.medusa/config.yaml` with its address, CA certificate and a random root token. An existing config file is backed up first.
+
+To check a full migration from HashiCorp Vault to OpenBao, `test/migration/run.sh` runs the end-to-end migration test against throwaway dev servers. See [test/migration/README.md](test/migration/README.md).
 
 ```
 Usage:
