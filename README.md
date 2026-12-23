@@ -19,6 +19,7 @@
   * [Setting up Medusa](#setting-up-medusa)
   * [Importing secrets](#importing-secrets)
   * [Exporting secrets](#exporting-secrets)
+  * [Verifying secrets](#verifying-secrets)
   * [Deleting secrets](#deleting-secrets)
   * [Decrypt secrets](#decrypt-secrets)
   * [Encrypt secrets](#encrypt-secrets)
@@ -30,7 +31,9 @@
 
 ## About
 Medusa is a cli tool currently for importing and exporting a json or yaml file into HashiCorp Vault.
-Medusa currently supports kv1 and kv2 Vault secret engines.
+Medusa currently supports kv1 and kv2 Vault secret engines. It works with HashiCorp Vault and OpenBao.
+
+Medusa asks the server which mount a path belongs to and whether it is KV v1 or v2, so `--engine-type` is not needed. If you pass it, it must match the mount, otherwise Medusa stops before reading or writing anything. If the server cannot tell Medusa the mount (for example because the token has no access to the path), Medusa stops with an error rather than guessing.
 
 ## Security
 Medusa handles Vault tokens and plaintext secrets. It is secure by default:
@@ -107,11 +110,13 @@ Use them like this:
 #### Least-privilege tokens
 Give Medusa a short-lived token that can only do what the command needs. For an export of `secret/A` (kv2):
 ```hcl
-path "secret/metadata/A/*"           { capabilities = ["list"] }
+path "secret/metadata/A/*"           { capabilities = ["list", "read"] }
 path "secret/data/A/*"               { capabilities = ["read"] }
 path "sys/internal/ui/mounts/secret/*" { capabilities = ["read"] }
 ```
-An import additionally needs `create` and `update` on `secret/data/<target>/*`; a delete needs `list` and `delete` on `secret/metadata/<target>/*`.
+`read` on `secret/metadata/` is needed to export each secret's KV v2 metadata; without it the export fails instead of leaving the metadata out. `verify` needs the same as an export.
+
+An import additionally needs `create` and `update` on `secret/data/<target>/*`, and `read` on `secret/metadata/<target>/*` to check which secrets already exist (this reads metadata only, never values; on KV v1 it is `read` on the secret paths). With `--if-exists=overwrite` the check is skipped and the read is not needed. Writing metadata needs `create` and `update` on `secret/metadata/<target>/*`: for secrets that have metadata, and for every secret with `--if-exists=overwrite`, which also resets metadata; a delete needs `list` and `delete` on `secret/metadata/<target>/*`.
 
 ### Importing secrets
 > Get help with `./medusa import -h`
@@ -125,8 +130,11 @@ Usage:
   Flags:
       --allow-legacy-unsigned   Accept legacy unsigned encrypted files, whose origin cannot be verified (unsafe)
   -d, --decrypt                 Decrypt the Vault data before importing
-  -m, --engine-type string      Specify the secret engine type [kv1|kv2] (default "kv2")
+      --dry-run                 Show what the import would do without writing anything
+  -m, --engine-type string      KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
   -h, --help                    help for import
+      --if-exists string        What to do when a secret already exists on the server [fail|skip|overwrite]. fail writes nothing if any exists (default "fail")
+      --max-age duration        Refuse encrypted files created longer ago than this, e.g. 24h (0: no limit)
   -p, --private-key string      Your RSA private key used to decrypt (PEM)
       --verify-key string       Signer's RSA public key used to verify the encrypted file (PEM)
 ```
@@ -135,11 +143,11 @@ Example:
 ```bash
 # Read from file
 ./medusa import secret ./test/data/import-example-1.yaml
-Secret successfully written to Vault [https://vault.example.com:8200] using path [A/B/E]
-Secret successfully written to Vault [https://vault.example.com:8200] using path [A/Xa/Z]
-Secret successfully written to Vault [https://vault.example.com:8200] using path [A/F/G]
 Secret successfully written to Vault [https://vault.example.com:8200] using path [A/B/C/D]
 Secret successfully written to Vault [https://vault.example.com:8200] using path [A/B/C/D/Db]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [A/B/E]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [A/F/G]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [A/Xa/Z]
 
 # Import below a folder
 ./medusa import secret/folder ./test/data/import-example-1.yaml
@@ -150,6 +158,39 @@ cat ./test/data/import-example-1.yaml | ./medusa import secret -
 
 Import files are validated before anything is written: a path that contains an empty, `.` or `..` segment rejects the whole file.
 
+#### Secrets that already exist
+Before writing anything, import checks whether any secret in the file already exists on the server. By default it then writes nothing and lists those paths, never their values:
+
+```
+./medusa import secret ./test/data/import-example-1.yaml
+Error: refusing to import, nothing was written: 5 secret(s) already exist on the server:
+  secret/A/B/C/D
+  secret/A/B/C/D/Db
+  secret/A/B/E
+  secret/A/F/G
+  secret/A/Xa/Z
+Use --if-exists=skip to keep them and import the others, or --if-exists=overwrite to replace them
+```
+
+- `--if-exists=skip` leaves the existing secrets as they are and writes the others.
+- `--if-exists=overwrite` replaces them with the values from the file.
+- A KV v2 secret whose latest version is deleted still exists: writing it would add a version on top of its history, so it counts as existing.
+- On KV v2, writes that must not replace anything use check-and-set, so the server also refuses to replace a secret that someone creates between the check and the write. KV v1 has no such guard.
+
+`--dry-run` shows what the import would do, with any `--if-exists` mode, and writes nothing:
+
+```
+./medusa import secret ./test/data/import-example-1.yaml --dry-run --if-exists=skip
+SKIP       secret/A/B/C/D
+SKIP       secret/A/B/C/D/Db
+SKIP       secret/A/B/E
+SKIP       secret/A/F/G
+SKIP       secret/A/Xa/Z
+Dry run, nothing was written: 0 to create, 0 to overwrite, 5 to leave unchanged
+```
+
+Medusa imports files in the current export format (see [Export file format](#export-file-format)) and the nested files written by earlier versions, such as the examples in `test/data`. In nested files, a `json-object` key holds a whole secret as a JSON string; in the current format every key is imported as it is.
+
 ### Exporting secrets
 > Get help with `./medusa export -h` and yaml is the default output format
 Medusa export will take a [vault path] with [flags]
@@ -158,7 +199,7 @@ Medusa export will take a [vault path] with [flags]
   Flags:
       --display-keys-only    Display only keys of secrets but not their values
   -e, --encrypt              Encrypt the exported Vault data
-  -m, --engine-type string   Specify the secret engine type [kv1|kv2] (default "kv2")
+  -m, --engine-type string   KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
   -f, --format string        Specify the export format [yaml|json] (default "yaml")
   -h, --help                 help for export
   -o, --output string        Write to file instead of stdout
@@ -166,30 +207,112 @@ Medusa export will take a [vault path] with [flags]
   -s, --signing-key string   Your RSA private key used to sign the encrypted file (PEM, at least 3072 bits)
 ```
 
+The path can be a folder or a single secret. If the token cannot read some secrets or folders, the export reads everything else, then fails with a list of every path it could not read and writes nothing. A partial export is never produced. Errors go to stderr, so stdout carries only exported data.
+
 Example:
 
 ```
-./medusa export secret --format="yaml"
-A:
-  B:
-    C:
-      D:
-        Db:
-          DBa: value 1
-          DBb: value 2
-    E:
+./medusa export secret/A --format="yaml"
+medusa_export: 2
+root: A
+secrets:
+  - path: A/B/C/D
+    data:
+      Da: Yaml value
+  - path: A/B/C/D/Db
+    data:
+      DBa: value 1
+      DBb: value 2
+  - path: A/B/E
+    data:
       Ea: value 1
       Eb: value 2
-  F:
-    G:
+  - path: A/F/G
+    data:
       Ga: value1
-  Xa:
-    Z:
+  - path: A/Xa/Z
+    data:
       Za: value 1
       Zb: value 2
 ```
 
+#### Export file format
+An export lists every secret with its full path below the mount, and `root` records the path that was exported. Importing the file at the mount (`./medusa import secret export.yaml`) recreates the same paths; importing it below a folder (`./medusa import secret/copy export.yaml`) recreates them under that folder.
+
+- Values keep their exact JSON types: numbers keep all their digits, `null` stays `null`, nested objects and lists stay nested, and strings that look like numbers or booleans stay strings.
+- Empty secrets are exported, and a secret can have the same name as a folder.
+- A KV v2 secret whose latest version is deleted or destroyed has no readable value. It is not exported, but listed under `skipped` with the reason, and reported on stderr by both export and import.
+- Reading is strict: unknown fields, duplicate paths or keys, YAML aliases and files from a newer Medusa are refused, so nothing in a file is silently ignored.
+
+A KV v2 secret whose settings or custom metadata differ from the defaults also carries them under `metadata`:
+
+```
+./medusa export secret/payments
+medusa_export: 2
+root: payments
+secrets:
+  - path: payments/api
+    data:
+      key: abc
+  - path: payments/db
+    data:
+      password: hunter2
+      user: app
+    metadata:
+      max_versions: 5
+      cas_required: false
+      delete_version_after: 720h0m0s
+      custom_metadata:
+        owner: payments-team
+```
+
+Import writes each secret's value, then its metadata. With `--if-exists=overwrite` it also resets the metadata of secrets that have none in the file, so a replaced secret matches the file completely, and a secret that requires check-and-set (`cas_required`) is replaced at its current version. Only the current value and the metadata are migrated, not older versions. A file with metadata cannot be imported into a KV v1 mount, which cannot store it: the import is refused before anything is written. `--display-keys-only` hides custom metadata values as well.
+
 `--output` files are created with owner-only permissions. Prefer `--encrypt` whenever the export leaves the machine.
+
+### Verifying secrets
+> Get help with `./medusa verify -h`
+Medusa verify will take a [vault path] and an export file, the same as import, and check that the server holds exactly the secrets in the file. It reads the server and writes nothing.
+
+```
+  Flags:
+      --allow-legacy-unsigned   Accept legacy unsigned encrypted files, whose origin cannot be verified (unsafe)
+  -d, --decrypt                 Decrypt the export file before verifying
+  -m, --engine-type string      KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
+  -h, --help                    help for verify
+      --max-age duration        Refuse encrypted files created longer ago than this, e.g. 24h (0: no limit)
+  -p, --private-key string      Your RSA private key used to decrypt (PEM)
+      --verify-key string       Signer's RSA public key used to verify the encrypted file (PEM)
+```
+
+A secret is reported as:
+- `MISSING` when the file has it and the server does not;
+- `DIFFERENT` when the server has other data, with the names of the keys that differ;
+- `EXTRA` when the server has a secret below the exported path that the file does not, or a secret the export left out because it was deleted at the source.
+
+Only paths and key names are printed, never values. The exit code is non-zero if anything is reported, so verify can gate a script.
+
+To check a migration, run verify against the target after the import, and against the source to check that nothing changed there since the export:
+
+```
+./medusa export secret/A -o export.yaml          # source
+./medusa import secret export.yaml               # target
+./medusa verify secret export.yaml               # target
+5 secret(s) checked: 5 matched, 0 missing, 0 different, 0 extra
+```
+
+When something does not match:
+
+```
+./medusa verify secret export.yaml
+DIFFERENT  secret/A/B/E  (keys: Ea)
+MISSING    secret/A/F/G
+EXTRA      secret/A/Xa/New
+5 secret(s) checked: 3 matched, 1 missing, 1 different, 1 extra
+Error: verification failed: 3 problem(s); the server does not match export.yaml
+```
+
+Values are compared exactly; numbers are compared by value, so `1.0` and `1` match. KV v2 metadata is compared too, and a difference names the fields, such as `(metadata: max_versions)`. Files written by earlier Medusa versions do not record the exported path, so for them only the secrets in the file are checked and extra secrets on the server are not looked for.
 
 ### Deleting secrets
 > Get help with `./medusa delete -h`
@@ -198,7 +321,7 @@ Medusa delete will take a [vault path] with [flags]
 ```
   Flags:
   -y, --auto-approve         Skip interactive approval of plan before deletion
-  -m, --engine-type string   Specify the secret engine type [kv1|kv2] (default "kv2")
+  -m, --engine-type string   KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
   -h, --help                 help for delete
 ```
 
@@ -280,6 +403,8 @@ Encrypted files (format version 2) use only FIPS 140-3 approved algorithms:
 - The AES key is encrypted for the recipient with **RSA-OAEP (SHA-256)**. Only the holder of the recipient's private key can decrypt the file.
 - The file is signed with the sender's key using **RSA-PSS (SHA-256)**. The importer verifies the signature with `--verify-key` before decrypting, so a file that was modified, or created by anyone else, is rejected.
 - All header fields are authenticated, and key fingerprints in the header give clear errors when the wrong key is used.
+- The signed header records when the file was created and where the data came from (the Vault address and path, or the file name for `medusa encrypt`). `decrypt`, `import --decrypt` and `verify --decrypt` print both after verifying the signature.
+- `--max-age` refuses files created longer ago than the given duration, for example `--max-age 24h`. An old export is still validly signed, so without this limit someone who can supply files could replay an outdated one and roll secrets back. The limit is off by default; set it in automated imports. A creation time in the future only prints a warning, as clocks can differ.
 
 Files written by upstream Medusa (unsigned, version 1) can still be decrypted with `--allow-legacy-unsigned`, which prints a warning.
 
@@ -315,6 +440,8 @@ Medusa uses only FIPS-approved algorithms. To run them in Go's validated FIPS 14
 ## Help
 To test out `medusa` on your laptop, `scripts/start-vault.sh` starts a local Vault dev server with TLS on `127.0.0.1` and writes `~/.medusa/config.yaml` with its address, CA certificate and a random root token. An existing config file is backed up first.
 
+To check a full migration from HashiCorp Vault to OpenBao, `test/migration/run.sh` runs the end-to-end migration test against throwaway dev servers. See [test/migration/README.md](test/migration/README.md).
+
 ```
 Usage:
   medusa [command]
@@ -327,6 +454,7 @@ Available Commands:
   export      Export Vault secrets as yaml
   help        Help about any command
   import      Import a yaml file into a Vault instance
+  verify      Check that the secrets on the server match an export file
   version     Print the version number of Medusa
 
 Use "medusa [command] --help" for more information about a command.

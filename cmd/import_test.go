@@ -20,8 +20,8 @@ func runImport(t *testing.T, yaml string) ([]string, error) {
 	return runImportDenying(t, yaml, "")
 }
 
-// resetCommandFlags restores every flag the import command and the root
-// command's pre-run can set. rootCmd is global, so a value left behind would
+// resetCommandFlags restores every flag the commands and the root command's
+// pre-run can set. rootCmd is global, so a value left behind would
 // leak into later tests.
 func resetCommandFlags() {
 	for _, flags := range []*pflag.FlagSet{rootCmd.PersistentFlags(), importCmd.PersistentFlags()} {
@@ -29,6 +29,14 @@ func resetCommandFlags() {
 			f.Value.Set(f.DefValue)
 			f.Changed = false
 		})
+	}
+	for _, c := range rootCmd.Commands() {
+		c.Flags().VisitAll(func(f *pflag.Flag) {
+			f.Value.Set(f.DefValue)
+			f.Changed = false
+		})
+		// The pre-run sets this on the command it runs.
+		c.SilenceUsage = false
 	}
 	rootCmd.SetArgs(nil)
 	rootCmd.SetOut(nil)
