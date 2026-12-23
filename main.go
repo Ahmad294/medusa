@@ -25,7 +25,8 @@ func main() {
 
 	err := cmd.Execute()
 	if err != nil {
-		fmt.Println(err)
+		// Errors go to stderr, so stdout only ever carries exported data.
+		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
 }
