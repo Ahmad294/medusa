@@ -12,7 +12,7 @@ func TestUnexpectedServerDataIsAnError(t *testing.T) {
 		name, body, want string
 		call             func(*Client) error
 	}{
-		{"LIST without a key list", `{"data":{"keys":"x"}}`, "no key list", func(c *Client) error {
+		{"LIST without a key list", `{"data":{"keys":"x"}}`, "no list of keys", func(c *Client) error {
 			_, err := c.FolderRead("app")
 			return err
 		}},
@@ -42,7 +42,7 @@ func TestListedSecretWithoutReadableVersion(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		w.Write([]byte(`{"errors":[]}`))
 	})
-	_, err := client.SecretRead("app/onlymeta")
+	_, _, err := client.ReadSecret("app/onlymeta")
 	if err == nil || err.Error() != "listed but has no readable version (metadata only, or removed during the export)" {
 		t.Fatalf("unexpected error: %v", err)
 	}

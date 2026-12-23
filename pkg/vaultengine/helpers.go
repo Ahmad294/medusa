@@ -1,7 +1,6 @@
 package vaultengine
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,33 +9,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-
-	"gopkg.in/yaml.v2"
 )
 
 // IsFolder returns true if the path is a folder
 // Folders are suffixed with "/" in Vault
 func IsFolder(p string) bool {
 	return strings.HasSuffix(p, "/")
-}
-
-// ConvertToYaml will return the Folder object as yaml
-func ConvertToYaml(folder Folder) ([]byte, error) {
-	yaml, err := yaml.Marshal(folder)
-	if err != nil {
-		return nil, err
-	}
-	return yaml, nil
-}
-
-// ConvertToJSON will return the Folder object as yaml
-func ConvertToJSON(folder Folder) ([]byte, error) {
-	json, err := json.MarshalIndent(folder, "", "\t")
-	// json, err := json.Marshal(folder)
-	if err != nil {
-		return nil, err
-	}
-	return json, nil
 }
 
 // WriteToFile stores data in file with owner-only permissions (0600).

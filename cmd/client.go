@@ -120,6 +120,7 @@ func newVaultClient(cmd *cobra.Command) (*vaultengine.Client, error) {
 		return nil, err
 	}
 	registerClient(client)
+	client.SetWarningWriter(cmd.ErrOrStderr())
 	if client.BatchToken() {
 		fmt.Fprintln(cmd.ErrOrStderr(), batchLoginNote)
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -62,6 +63,8 @@ type Client struct {
 	// Vault cannot revoke; it expires after its TTL.
 	batchToken bool
 	vc         *vault.Client
+	// warnings is where export warnings go; nil means stderr.
+	warnings io.Writer
 }
 
 // NewClient creates a Vault client and, if requested, logs in with the
