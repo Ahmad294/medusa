@@ -30,6 +30,38 @@ func (client *Client) FolderExport(path string) (Folder, error) {
 	return baseFolder, nil
 }
 
+// SecretExport exports the single secret at path, nested under its full path
+// like a folder export, so the file imports the same way.
+func (client *Client) SecretExport(path string) (Folder, error) {
+	path = strings.Trim(path, "/")
+	if path == "" {
+		return nil, errors.New("no secret path given")
+	}
+	if err := ValidateSecretPath(path); err != nil {
+		return nil, err
+	}
+
+	data, err := client.SecretRead(path)
+	if errors.Is(err, ErrSecretNotFound) {
+		return nil, fmt.Errorf("nothing to export at %s: it is neither a folder nor a secret", client.displayPath(path))
+	}
+	if err != nil {
+		return nil, ReadErrors{{Path: client.displayPath(path), Err: err}}
+	}
+	if data == nil {
+		return nil, fmt.Errorf("secret %s has no readable version: its latest version is deleted or destroyed", client.displayPath(path))
+	}
+
+	parts := strings.Split(path, "/")
+	leaf := Folder{parts[len(parts)-1]: data}
+	if len(parts) == 1 {
+		return leaf, nil
+	}
+	base := make(Folder)
+	buildFolderStructure(&base, parts[:len(parts)-1], leaf)
+	return base, nil
+}
+
 // buildFolderStructure creates the base tree structure
 func buildFolderStructure(parentFolder *Folder, parts []string, subFolders Folder) {
 	nextPart := parts[0]

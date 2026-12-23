@@ -58,7 +58,7 @@ The findings are numbered as in the phase 2 plan:
 
 | Finding | Problem on main | Fixed by |
 |---|---|---|
-| 1 | KV v1/v2 is not detected: a kv1 mount without `-m kv1` exports nothing, and imports land below `data/` while reporting success | PR 3 |
+| 1 | KV v1/v2 is not detected: a kv1 mount without `-m kv1` exports nothing, and imports land below `data/` while reporting success | PR 3 (fixed) |
 | 2 | Empty secrets are dropped | PR 4 |
 | 3 | Soft-deleted secrets are left out without being reported | PR 4 |
 | 4 | A folder disappears when a same-named secret has a key with the folder's name | PR 4 |
@@ -67,7 +67,7 @@ The findings are numbered as in the phase 2 plan:
 | 7 | A key named `json-object` breaks the import or replaces the whole secret | PR 4 |
 | 8 | KV v2 metadata (custom_metadata, max_versions, delete_version_after) is lost | PR 7 |
 | 9 | One unreadable secret aborts the export without naming all unreadable paths | PR 2 (fixed) |
-| 10 | A single secret cannot be exported | PR 3 |
+| 10 | A single secret cannot be exported | PR 3 (fixed) |
 | 11 | Import overwrites existing secrets in the target | PR 6 |
 | 12 | Errors go to stdout, followed by the usage text | PR 2 (fixed) |
 

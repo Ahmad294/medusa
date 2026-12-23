@@ -6,6 +6,9 @@ import (
 	"reflect"
 )
 
+// ErrSecretNotFound means that no secret exists at the path read.
+var ErrSecretNotFound = errors.New("no secret found")
+
 // SecretRead reads one secret. It returns nil and no error when the latest
 // version of a KV v2 secret is deleted or destroyed: such a secret has no
 // readable value. Errors never include secret values.
@@ -24,7 +27,7 @@ func (client *Client) SecretRead(path string) (map[string]interface{}, error) {
 	}
 
 	if secret == nil {
-		return nil, errors.New("no secret found")
+		return nil, ErrSecretNotFound
 	}
 
 	// kv1

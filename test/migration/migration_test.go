@@ -205,6 +205,28 @@ func cases() []testCase {
 			seed: func(*testing.T, *env, *testCase, string) {},
 			run:  errorsToStderr,
 		},
+		{
+			name: "kv1-import-autodetect", mount: "kv1", kv: 1,
+			seed: seedSecrets(map[string]string{"app/cfg": `{"pw":"kv1-value"}`}),
+			// No -m on import: the engine version must come from the mount.
+			run: roundTrip([]string{"-m", "kv1"}, nil),
+		},
+		{
+			name: "kv1-export-autodetect", mount: "kv1", kv: 1,
+			seed: seedSecrets(map[string]string{"app/cfg": `{"pw":"kv1-value"}`}),
+			// No -m on export.
+			run: roundTrip(nil, []string{"-m", "kv1"}),
+		},
+		{
+			name: "single-secret", mount: "secret", kv: 2, formats: []string{"yaml"},
+			seed: seedSecrets(map[string]string{"only": `{"k":"single-value"}`}),
+			run:  singleSecret,
+		},
+		{
+			name: "engine-type-mismatch", mount: "kv1", kv: 1, formats: []string{"yaml"},
+			seed: seedSecrets(map[string]string{"app/cfg": `{"pw":"kv1-value"}`}),
+			run:  engineTypeMismatch,
+		},
 
 		// --- Known bugs on main. Each states the correct behaviour. ---
 		{
@@ -260,26 +282,6 @@ func cases() []testCase {
 			},
 			run: softDeleted,
 			bug: &knownBug{finding: 3, fixedBy: "PR 4", symptoms: []string{"not reported"}},
-		},
-		{
-			name: "kv1-import-autodetect", mount: "kv1", kv: 1,
-			seed: seedSecrets(map[string]string{"app/cfg": `{"pw":"kv1-value"}`}),
-			// No -m on import: the engine version must come from the mount.
-			run: roundTrip([]string{"-m", "kv1"}, nil),
-			bug: &knownBug{finding: 1, fixedBy: "PR 3", symptoms: []string{"missing in target: app/cfg", "written below kv1/data/"}},
-		},
-		{
-			name: "kv1-export-autodetect", mount: "kv1", kv: 1,
-			seed: seedSecrets(map[string]string{"app/cfg": `{"pw":"kv1-value"}`}),
-			// No -m on export.
-			run: roundTrip(nil, []string{"-m", "kv1"}),
-			bug: &knownBug{finding: 1, fixedBy: "PR 3", symptoms: []string{"export failed"}},
-		},
-		{
-			name: "single-secret", mount: "secret", kv: 2, formats: []string{"yaml"},
-			seed: seedSecrets(map[string]string{"only": `{"k":"single-value"}`}),
-			run:  singleSecret,
-			bug:  &knownBug{finding: 10, fixedBy: "PR 3", symptoms: []string{"export failed"}},
 		},
 		{
 			name: "existing-target", mount: "secret", kv: 2,
@@ -399,14 +401,41 @@ func softDeleted(t *testing.T, e *env, c *testCase, root, format string) error {
 }
 
 func singleSecret(t *testing.T, e *env, c *testCase, root, format string) error {
-	_, out, err := exportOut(t, e, c.mount+"/"+root+"/only", format)
+	file, out, err := exportOut(t, e, c.mount+"/"+root+"/only", format)
 	if err != nil {
 		return err
 	}
 	if !strings.Contains(out.file, "single-value") {
 		return errors.New("export of a single secret does not contain its value")
 	}
-	return nil
+	if err := importFile(t, e, c.mount, file); err != nil {
+		return err
+	}
+	return compareTrees(t, e, c, root)
+}
+
+// engineTypeMismatch imports with -m kv2 into a KV v1 mount. The import must
+// be refused and write nothing.
+func engineTypeMismatch(t *testing.T, e *env, c *testCase, root, format string) error {
+	file, err := export(t, e, c.mount+"/"+root, format)
+	if err != nil {
+		return err
+	}
+	res := medusa(t, e, &e.dst, "import", c.mount, file, "-m", "kv2")
+	var ps problems
+	if res.code == 0 {
+		ps = append(ps, "import with a wrong --engine-type exited 0")
+	}
+	if !strings.Contains(res.stderr, "does not match mount") {
+		ps = append(ps, fmt.Sprintf("no mismatch error on stderr: %q", firstLine(res.stderr)))
+	}
+	if tree := readTree(t, &e.dst, c.mount, c.kv, root); len(tree) > 0 {
+		ps = append(ps, "secrets were written despite the mismatch")
+	}
+	if stray := readTree(t, &e.dst, c.mount, 1, "data/"+root); len(stray) > 0 {
+		ps = append(ps, "secrets were written below data/ despite the mismatch")
+	}
+	return ps.err()
 }
 
 // unreadable exports a folder with a token that may not read two of its

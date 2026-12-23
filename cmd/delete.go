@@ -9,7 +9,7 @@ import (
 
 func init() {
 	rootCmd.AddCommand(deleteCmd)
-	deleteCmd.PersistentFlags().StringP("engine-type", "m", "kv2", "Specify the secret engine type [kv1|kv2]")
+	addEngineTypeFlag(deleteCmd)
 	deleteCmd.PersistentFlags().BoolP("auto-approve", "y", false, "Skip interactive approval of plan before deletion")
 }
 
@@ -20,7 +20,6 @@ var deleteCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
-		engineType, _ := cmd.Flags().GetString("engine-type")
 		isApproved, _ := cmd.Flags().GetBool("auto-approve")
 
 		// Setup Vault client
@@ -30,13 +29,10 @@ var deleteCmd = &cobra.Command{
 		}
 		defer closeVaultClient(cmd, client)
 
-		engine, path, err := client.MountpathSplitPrefix(path)
+		engine, path, err := useMount(cmd, client, path)
 		if err != nil {
 			return err
 		}
-
-		client.UseEngine(engine)
-		client.SetEngineType(engineType)
 
 		// Recursive delete
 		secretPaths, err := client.CollectPaths(path)

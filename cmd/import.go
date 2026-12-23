@@ -15,7 +15,7 @@ func init() {
 	rootCmd.AddCommand(importCmd)
 	importCmd.PersistentFlags().BoolP("decrypt", "d", false, "Decrypt the Vault data before importing")
 	addDecryptFlags(importCmd)
-	importCmd.PersistentFlags().StringP("engine-type", "m", "kv2", "Specify the secret engine type [kv1|kv2]")
+	addEngineTypeFlag(importCmd)
 }
 
 var importCmd = &cobra.Command{
@@ -26,7 +26,6 @@ var importCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
 		file := args[1]
-		engineType, _ := cmd.Flags().GetString("engine-type")
 		doDecrypt, _ := cmd.Flags().GetBool("decrypt")
 
 		client, err := newVaultClient(cmd)
@@ -35,13 +34,10 @@ var importCmd = &cobra.Command{
 		}
 		defer closeVaultClient(cmd, client)
 
-		engine, prefix, err := client.MountpathSplitPrefix(path)
+		_, prefix, err := useMount(cmd, client, path)
 		if err != nil {
 			return err
 		}
-
-		client.UseEngine(engine)
-		client.SetEngineType(engineType)
 
 		var parsedYaml importer.ParsedYaml
 
