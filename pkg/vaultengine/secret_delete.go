@@ -2,7 +2,6 @@ package vaultengine
 
 import (
 	"fmt"
-	"log"
 
 	"github.com/hashicorp/vault/api"
 )
@@ -54,7 +53,7 @@ func (client *Client) SecretDelete(path string) (*api.Secret, error) {
 
 	result, err := client.vc.Logical().Delete(finalPath)
 	if err != nil {
-		log.Fatalf("Unable to delete secret: %s", err)
+		return nil, fmt.Errorf("unable to delete secret [%s]: %w", path, err)
 	}
 
 	return result, nil

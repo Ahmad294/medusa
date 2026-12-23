@@ -12,7 +12,13 @@ var rootCmd = &cobra.Command{
 	Short: "Medusa is a cli tool currently for importing a json or yaml file into HashiCorp Vault.",
 	Long: `Medusa is a cli tool currently for importing a json or yaml file into HashiCorp Vault.
 Created by Jonas Vinther & Henrik Høegh.`,
+	// main prints errors to stderr; cobra must not print them as well.
+	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		// Arguments and flags were parsed successfully, so a later error is
+		// not a usage mistake: don't follow it with the usage text.
+		cmd.SilenceUsage = true
+
 		// Apply the viper config value to the flag when the flag is not set and viper has a value
 		address, _ := cmd.Flags().GetString("address")
 		if viper.IsSet("VAULT_ADDR") && address == "" {
