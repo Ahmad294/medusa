@@ -3,32 +3,35 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/jonasvinther/medusa/pkg/encrypt"
+	"github.com/jonasvinther/medusa/pkg/vaultengine"
 	"github.com/spf13/cobra"
 )
 
 func init() {
 	rootCmd.AddCommand(decryptCmd)
-	decryptCmd.PersistentFlags().StringP("private-key", "p", "", "Location of the RSA private key")
+	addDecryptFlags(decryptCmd)
+	decryptCmd.PersistentFlags().StringP("output", "o", "", "Write the plaintext to a file with owner-only permissions instead of stdout")
 }
 
 var decryptCmd = &cobra.Command{
 	Use:   "decrypt [file path] [flags]",
-	Short: "Decrypt an encrypted Vault output file into plaintext in stdout",
+	Short: "Verify and decrypt an encrypted Vault export file into plaintext in stdout or an output file",
 	Long:  ``,
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		file := args[0]
-		privateKey, _ := cmd.Flags().GetString("private-key")
+		output, _ := cmd.Flags().GetString("output")
 
-		decryptedData, err := encrypt.Decrypt(privateKey, file)
+		decryptedData, err := decryptFileWithFlags(cmd, file)
 		if err != nil {
-			fmt.Println(err)
 			return err
 		}
 
-		fmt.Printf("%s", decryptedData)
+		if output != "" {
+			return vaultengine.WriteToFile(output, decryptedData)
+		}
 
+		fmt.Fprintf(cmd.OutOrStdout(), "%s", decryptedData)
 		return nil
 	},
 }

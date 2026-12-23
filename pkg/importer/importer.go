@@ -1,8 +1,10 @@
 package importer
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 
 	"gopkg.in/yaml.v2"
 )
@@ -24,13 +26,27 @@ func Import(byteValue []byte) (parsedYaml ParsedYaml, err error) {
 
 	err = yaml.Unmarshal(byteValue, &rawYaml)
 	if err != nil {
-		return nil, err
+		return nil, redactYAMLError(err)
 	}
 
 	// Parse the yaml data using a recursive loop
 	parseYaml(rawYaml, &parsedYaml, "")
 
 	return parsedYaml, nil
+}
+
+// yamlLine extracts the line number from a yaml parse error.
+var yamlLine = regexp.MustCompile(`line (\d+)`)
+
+// redactYAMLError replaces a yaml parse error with a message that keeps only
+// the line number. The import data contains secrets and the yaml library
+// quotes parts of it in many different formats (backtick excerpts, Go
+// syntax dumps of maps and lists), so an allow-list is the only safe option.
+func redactYAMLError(err error) error {
+	if m := yamlLine.FindStringSubmatch(err.Error()); m != nil {
+		return fmt.Errorf("invalid YAML/JSON import data near line %s (details withheld: they may contain secret values)", m[1])
+	}
+	return errors.New("invalid YAML/JSON import data (details withheld: they may contain secret values)")
 }
 
 func parseYaml(rawYaml RawYaml, parsedYaml *ParsedYaml, path string) {

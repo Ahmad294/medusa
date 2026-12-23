@@ -6,67 +6,111 @@ on:
   pull_request:
     branches: [ '**' ]
 
+# Least privilege: jobs only read the repository.
+permissions:
+  contents: read
+
 jobs:
 
   build:
     name: Build
     runs-on: ubuntu-24.04
+    env:
+      VAULT_ADDR: http://127.0.0.1:8201
+      VAULT_TOKEN: my-root-token
     steps:
 
-    - name: Check out code into the Go module directory
-      uses: actions/checkout@v2
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
-    - name: Set up Go 1.x
-      uses: actions/setup-go@v5
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: go.mod
 
-    - name: Get dependencies
-      run: |
-        go get -v -t -d ./...
-        if [ -f Gopkg.toml ]; then
-            curl https://raw.githubusercontent.com/golang/dep/master/install.sh | sh
-            dep ensure
-        fi
+    - name: Verify dependencies
+      run: go mod verify
 
-    - name: Start Vault container
-      run: docker compose -f scripts/docker-compose.yml up -d 
-      env:
-        VAULT_TOKEN: my-root-token
-        VAULT_VOLUME: /tmp/vault/data/vault-volume
+    - name: Vet
+      run: go vet ./...
+
+    - name: Check formatting (gofmt)
+      run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+    - name: Vulnerability scan (govulncheck)
+      run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+    - name: Security lint (gosec)
+      run: go run github.com/securego/gosec/v2/cmd/gosec@v2.31.0 ./...
 
     - name: Build
-      run: go build -v -ldflags="-X 'github.com/jonasvinther/medusa/cmd.Version=$GITHUB_REF_NAME'" .
+      run: go build -mod=readonly -trimpath -v -ldflags="-X 'github.com/jonasvinther/medusa/cmd.Version=$GITHUB_REF_NAME'" .
 
     - name: Test
-      run: go test -v ./...
-    
+      run: go test -race ./...
+
+    - name: Test in FIPS 140-3 only mode
+      run: go test ./...
+      env:
+        GODEBUG: fips140=only
+
+    - name: Start Vault container
+      run: docker compose -f scripts/docker-compose.yml up -d
+      env:
+        VAULT_VOLUME: /tmp/vault/data/vault-volume
+
     - name: Debug
       run: docker ps -a
 
     - name: Run Medusa import
-      run: ./medusa import secret ./test/data/import-example-1.yaml -a="http://0.0.0.0:8201" -t="my-root-token" --insecure
+      run: ./medusa import secret ./test/data/import-example-1.yaml
 
     - name: Run Medusa export yaml
-      run: ./medusa export secret/A -a="http://0.0.0.0:8201" -t="my-root-token" --insecure
-    
-    - name: Run Medusa export json
-      run: ./medusa export secret/A -a="http://0.0.0.0:8201" -t="my-root-token" --format="json" --insecure
+      run: ./medusa export secret/A
 
-    - name: Generate certificates
-      run: openssl genrsa -out private-key.pem 2048 && openssl rsa -in private-key.pem -pubout -out public-key.pem
+    - name: Run Medusa export json
+      run: ./medusa export secret/A --format="json"
+
+    - name: Generate keys
+      run: |
+        openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out private-key.pem
+        openssl rsa -in private-key.pem -pubout -out public-key.pem
+        openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out signing-key.pem
+        openssl rsa -in signing-key.pem -pubout -out signing-public-key.pem
     - name: Export and encrypt
-      run: ./medusa export secret/A -a="http://0.0.0.0:8201" -t="my-root-token" --insecure --encrypt true --public-key="./public-key.pem" --output encrypted-export.txt
+      run: ./medusa export secret/A --encrypt --public-key="./public-key.pem" --signing-key="./signing-key.pem" --output encrypted-export.txt
     - name: Decrypt and import
-      run: ./medusa import secret/decrypted encrypted-export.txt -a="http://0.0.0.0:8201" -t="my-root-token" --insecure --decrypt true --private-key private-key.pem
+      run: ./medusa import secret/decrypted encrypted-export.txt --decrypt --private-key private-key.pem --verify-key signing-public-key.pem
     - name: Print version
       run: ./medusa version
 
-
     - name: Get secret
-      run: "curl -H 'X-Vault-Token: my-root-token' -X GET http://0.0.0.0:8201/v1/secret/data/A/B/C/D/Db"
+      run: |
+        curl -sf -H "X-Vault-Token: $VAULT_TOKEN" "$VAULT_ADDR/v1/secret/data/A/B/C/D/Db"
     - name: Get secret from decrypted
-      run: "curl -H 'X-Vault-Token: my-root-token' -X GET http://0.0.0.0:8201/v1/secret/data/decrypted/A/B/C/D/Db"
-    - name: Go Report update
-      if: ${{ github.repository == 'jonasvinther/medusa' }}
-      run: "curl -X POST -F \"repo=github.com/$GITHUB_REPOSITORY\" https://goreportcard.com/checks"
+      run: |
+        curl -sf -H "X-Vault-Token: $VAULT_TOKEN" "$VAULT_ADDR/v1/secret/data/decrypted/A/B/C/D/Db"
+
+  docker:
+    # Builds the release image on every pull request so Dockerfile breakage
+    # is caught before a tag. Nothing is pushed and no secrets are used.
+    name: Docker build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Build image (no push)
+      run: docker build --build-arg VERSION=ci -t medusa:ci .
+
+    - name: Smoke test image
+      run: |
+        docker run --rm medusa:ci version
+        test "$(docker image inspect --format '{{.Config.User}}' medusa:ci)" = "65532:65532"

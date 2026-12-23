@@ -2,10 +2,13 @@ package vaultengine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io/ioutil"
+	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
+	"runtime"
 	"strings"
 
 	"gopkg.in/yaml.v2"
@@ -36,34 +39,88 @@ func ConvertToJSON(folder Folder) ([]byte, error) {
 	return json, nil
 }
 
-// WriteToFile will create a file and store the provieded data in it
-func WriteToFile(file string, data []byte) error {
-	// file, _ := json.MarshalIndent(data, "", " ")
+// WriteToFile stores data in file with owner-only permissions (0600).
+//
+// Exports contain secrets, so the file must never be readable by other users.
+// The data is written to a temporary file in the same directory, flushed to
+// disk and then renamed over the destination. This means:
+//   - the destination never exists with partial content or loose permissions,
+//   - an existing regular file is replaced with a new 0600 file, so its old
+//     permissions are not inherited,
+//   - a destination that exists but is not a regular file (symlink, device
+//     such as /dev/null or /dev/stdout, named pipe, socket, directory) is
+//     refused, so the secrets can neither be redirected nor replace it,
+//   - on Linux and macOS the directory is synced after the rename, so the
+//     new file survives a crash.
+//
+// Temporary files are registered while in flight, so RemovePendingTempFiles
+// can delete them if the process is interrupted.
+//
+// On Windows the permission bits only control the read-only attribute; access
+// is governed by the ACLs of the target directory.
+func WriteToFile(file string, data []byte) (err error) {
+	if fi, statErr := os.Lstat(file); statErr == nil {
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("refusing to write to %s: not a regular file; omit --output to print to stdout", file)
+		}
+	} else if !errors.Is(statErr, fs.ErrNotExist) {
+		return fmt.Errorf("unable to check output file %s: %w", file, statErr)
+	}
 
-	err := ioutil.WriteFile(file, data, 0644)
+	dir := filepath.Dir(file)
 
-	return err
+	tmp, err := os.CreateTemp(dir, ".medusa-*.tmp")
+	if err != nil {
+		return fmt.Errorf("unable to create output file in %s: %w", dir, err)
+	}
+	tmpName := tmp.Name()
+	trackTempFile(tmpName)
+
+	// Remove the temporary file on any failure.
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+		untrackTempFile(tmpName)
+	}()
+
+	// os.CreateTemp already uses 0600; set it explicitly to be independent of
+	// that implementation detail.
+	if err = tmp.Chmod(0o600); err != nil {
+		return fmt.Errorf("unable to set permissions on output file: %w", err)
+	}
+	if _, err = tmp.Write(data); err != nil {
+		return fmt.Errorf("unable to write output file: %w", err)
+	}
+	if err = tmp.Sync(); err != nil {
+		return fmt.Errorf("unable to flush output file: %w", err)
+	}
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("unable to close output file: %w", err)
+	}
+	if err = os.Rename(tmpName, file); err != nil {
+		return fmt.Errorf("unable to move output file into place: %w", err)
+	}
+	if err = syncDir(dir); err != nil {
+		return fmt.Errorf("unable to flush output directory %s: %w", dir, err)
+	}
+
+	return nil
 }
 
-/**
- * Append string to the end of file
- *
- * path: the path of the file
- * text: the string to be appended. If you want to append text line to file,
- *       put a newline '\n' at the of the string.
- */
-func AppendStringToFile(path, text string) error {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, os.ModeAppend)
+// syncDir flushes a directory entry change, such as a rename, to disk.
+// Windows cannot open a directory this way, so it is skipped there.
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(filepath.Clean(dir))
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-
-	_, err = f.WriteString(text)
-	if err != nil {
-		return err
-	}
-	return nil
+	defer d.Close()
+	return d.Sync()
 }
 
 // PathSplitPrefix will split the first part of a string into it's own variable

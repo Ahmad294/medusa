@@ -4,7 +4,7 @@ import (
 	"fmt"
 )
 
-//FolderRead reads the subpaths and secrets of the provided path
+// FolderRead reads the subpaths and secrets of the provided path
 func (client *Client) FolderRead(path string) ([]interface{}, error) {
 	infix := "/metadata/"
 

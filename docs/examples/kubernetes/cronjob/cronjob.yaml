@@ -1,49 +1,87 @@
-apiVersion: batch/v1beta1
+apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: medusa
 spec:
-  schedule: "* * * * *"
+  schedule: "0 * * * *"
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
+      backoffLimit: 2
       template:
         spec:
+          serviceAccountName: medusa
+          restartPolicy: OnFailure
           securityContext:
-            runAsUser: 1000
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
           containers:
           - name: medusa
-            image: ghcr.io/jonasvinther/medusa:latest
+            # Replace with your own build and pin it by digest.
+            image: ghcr.io/your-org/medusa:<version>@sha256:<digest>
             imagePullPolicy: IfNotPresent
-            command: ["./medusa", "export", "$(VAULT_PATH)", "-o", "/backup/backup.vault"]
+            args:
+            - export
+            - $(VAULT_PATH)
+            - --kubernetes
+            - --role=$(VAULT_ROLE)
+            - --encrypt
+            - --public-key=/etc/medusa/trust/recipient.pub
+            - --signing-key=/etc/medusa/signing/signing.key
+            - --output=/backup/backup.json
             env:
-            - name: VAULT_SKIP_VERIFY
-              valueFrom:
-                configMapKeyRef:
-                  name: vault
-                  key: vault_skip_verify
             - name: VAULT_ADDR
               valueFrom:
                 configMapKeyRef:
-                  name: vault
+                  name: medusa
                   key: vault-url
             - name: VAULT_PATH
               valueFrom:
                 configMapKeyRef:
-                  name: vault
+                  name: medusa
                   key: vault-path
-            - name: VAULT_TOKEN
+            - name: VAULT_ROLE
               valueFrom:
-                secretKeyRef:
-                  name: vault
-                  key: token
+                configMapKeyRef:
+                  name: medusa
+                  key: vault-role
+            - name: VAULT_CACERT
+              value: /etc/medusa/trust/ca.crt
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
             volumeMounts:
-              - name: backup
-                mountPath: /backup
-          restartPolicy: OnFailure
+            - name: backup
+              mountPath: /backup
+            - name: trust
+              mountPath: /etc/medusa/trust
+              readOnly: true
+            - name: signing-key
+              mountPath: /etc/medusa/signing
+              readOnly: true
           volumes:
           - name: backup
-            hostPath:
-              path: /backup
-              type: DirectoryOrCreate
+            persistentVolumeClaim:
+              claimName: medusa-backup
+          - name: trust
+            configMap:
+              name: medusa-trust
+          - name: signing-key
+            secret:
+              secretName: medusa-signing-key
+              defaultMode: 0400

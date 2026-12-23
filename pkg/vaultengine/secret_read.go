@@ -38,10 +38,11 @@ func (client *Client) SecretRead(path string) map[string]interface{} {
 		// no active version of the secret
 		metadata := secret.Data["metadata"].(map[string]interface{})
 		if metadata["destroyed"] == true ||
-		   metadata["deleted"] != "" {
+			metadata["deleted"] != "" {
 			return nil
 		} else {
-			log.Printf("Error while reading secret\nPath:\t%s\nData:\t%#v\n\n", finalPath, secret.Data["data"])
+			// Never log the secret data itself, only where it came from.
+			log.Printf("Error while reading secret: unexpected data format at path [%s]\n", finalPath)
 		}
 	}
 

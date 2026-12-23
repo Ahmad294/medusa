@@ -1,155 +1,81 @@
 # Kubernetes cronjob example
-In this example we will deploy `Medusa` in Kubernetes via a `cronjob`. The example is to show how you could create a backup of Vault at specific intervals in Kubernetes.
+In this example we will deploy `Medusa` in Kubernetes via a `cronjob` that takes an hourly, encrypted and signed backup of a path in Vault.
 
-## Creating a Configmap
-First off we will create a Configmap to define three values used by the Cronjob, namely
-- vault-url
-- vault-path
-- vault_skip_verify
+The example follows these security practices:
+- Medusa authenticates with the pod's service account through Vault's Kubernetes auth method. No Vault token is stored in the cluster, and the token Medusa obtains is revoked when the job ends.
+- The Vault server certificate is verified against your CA. TLS verification is never disabled.
+- The backup is encrypted for a recipient key and signed, so it is useless to anyone who copies it from the volume.
+- The container runs as a non-root user with a read-only root filesystem, no capabilities, no privilege escalation and the default seccomp profile.
 
-These three values will be used as environment variables in the container run by the Job.
+## Prepare Vault
+Allow the job to read the path it backs up, and nothing else:
+```bash
+vault policy write medusa-backup - <<'POLICY'
+path "secret/metadata/A/*"             { capabilities = ["list"] }
+path "secret/data/A/*"                 { capabilities = ["read"] }
+path "sys/internal/ui/mounts/secret/*" { capabilities = ["read"] }
+POLICY
 
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: vault
-data:
-  vault-url: "https://192.168.86.41:8201"
-  vault-path: "secret/A"
-  vault_skip_verify: "true"
+vault write auth/kubernetes/role/medusa-backup \
+    bound_service_account_names=medusa \
+    bound_service_account_namespaces=<namespace> \
+    token_policies=medusa-backup \
+    token_type=service \
+    token_ttl=10m
 ```
 
-Deploy the Configmap with:
+`token_type=service` matters: Medusa revokes its token when the job ends, but batch tokens cannot be revoked and stay valid until their TTL expires.
+
+## Prepare keys
+Generate the key pairs as described in the [README](../../../README.md#key-generation). The cluster only needs the **recipient's public key** and the **signing private key**. The recipient's private key stays offline with whoever restores backups.
+
+```bash
+kubectl create configmap medusa-trust \
+    --from-file=ca.crt=./vault-ca.pem \
+    --from-file=recipient.pub=./public-key.pem
+
+kubectl create secret generic medusa-signing-key \
+    --from-file=signing.key=./signing-key.pem
 ```
+
+Restrict who can read the `medusa-signing-key` Secret with RBAC, and enable encryption at rest for Secrets in your cluster.
+
+## Configure and deploy
+Edit `configmap.yaml` with your Vault address, the path to back up and the Vault role. In `cronjob.yaml`, set the image to your own build pinned by digest.
+
+```bash
 kubectl apply -f configmap.yaml
+kubectl apply -f serviceaccount.yaml
+kubectl apply -f pvc.yaml
+kubectl apply -f cronjob.yaml
 ```
 
-## Creating a Secret
-We need a token to access the target Vault instance. In this case we will store that in a Kubernets Secret like this:
-
-```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: vault
-type: Opaque
-stringData:
-  token: 00000000-0000-0000-0000-000000000000
-```
-The data in the key `token` will be used as an environment variable in the container run by the Job. 
-
-Deploy the Secret like this:
-```
-kubectl apply -f secret.yaml
-```
-
-## Creating the Cronjob
-> Note: In this example we are going to use a hostPath as a Volume. This is not recommended and only serves to show that it works. For the hostPath to work, a folder called "/backup" needs to exist on the workernodes, and own by uid 1000.
-
-### Deploying the Cronjob
-Here we create a Cronjob manifest that defines Jobs to be run every hour. It runs `Medusa` and is configured by the environment variables it gets from our Configmap and Secret. It finds data in Vault at the given path from the Configmap as well, and saves them to the hostPath volume at `/backup`.
-```yaml
-apiVersion: batch/v1beta1
-kind: CronJob
-metadata:
-  name: medusa
-spec:
-  schedule: "* * * * *"
-  concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 600
-  jobTemplate:
-    spec:
-      template:
-        spec:
-          securityContext:
-            runAsUser: 1000
-          containers:
-          - name: medusa
-            image: ghcr.io/jonasvinther/medusa:latest
-            imagePullPolicy: IfNotPresent
-            command: ["./medusa", "export", "$(VAULT_PATH)", "-o", "/backup/backup.vault"]
-            env:
-            - name: VAULT_SKIP_VERIFY
-              valueFrom:
-                configMapKeyRef:
-                  name: vault
-                  key: vault_skip_verify
-            - name: VAULT_ADDR
-              valueFrom:
-                configMapKeyRef:
-                  name: vault
-                  key: vault-url
-            - name: VAULT_PATH
-              valueFrom:
-                configMapKeyRef:
-                  name: vault
-                  key: vault-path
-            - name: VAULT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: vault
-                  key: token
-            volumeMounts:
-              - name: backup
-                mountPath: /backup
-          restartPolicy: OnFailure
-          volumes:
-          - name: backup
-            hostPath:
-              path: /backup
-              type: DirectoryOrCreate
-```
-Deploy the Configmap like this :
-```
-kubectl apply -f configmap.yaml
-```
 A Cronjob is created and can be verified with
 ```
 kubectl get cronjobs
 NAME     SCHEDULE    SUSPEND   ACTIVE   LAST SCHEDULE   AGE
-medusa   * * * * *   False     0        32s             4h19m
+medusa   0 * * * *   False     0        32s             4h19m
 ```
 
-Now once every minute `Medusa` will run via a job.
-See the jobs like this :
-```
-kubectl get jobs
-NAME                COMPLETIONS   DURATION   AGE
-medusa-1615981980   1/1           2s         2m42s
-medusa-1615982040   1/1           3s         102s
-medusa-1615982100   1/1           2s         42s
-```
+Each run writes `/backup/backup.json` on the persistent volume, replacing the previous backup. Use a StorageClass with encryption at rest, and snapshots if you need history.
 
-Every job spawns a Pod, see those here :
-```
-kubectl get pods
-NAME                      READY   STATUS      RESTARTS   AGE
-medusa-1615981980-c9t5f   0/1     Completed   0          3m
-medusa-1615982040-bklxx   0/1     Completed   0          2m
-medusa-1615982100-5tfl8   0/1     Completed   0          60s
-medusa-1615982160-4b527   0/1     Completed   0          9s
+If your Kubernetes auth mount point is not `kubernetes`, for example because one Vault serves several clusters, add `--kubernetes-auth-path=<mount>` to the arguments.
+
+## Restore
+On a trusted machine that holds the recipient's private key:
+```bash
+./medusa import secret backup.json --decrypt \
+    --private-key private-key.pem --verify-key signing-public-key.pem
 ```
 
-### Using Kubernetes authentication
-If you are using the kubernetes authentication method in Vault, it is also possible to use the kubernetes provided JWT token inside a Pod and auth role in order to authenticate.
-If your authentication mount point is different from the default of `kubernetes`, for example if your vault instance is supporting multiple clusters, this can be changed with the
-`--kubernetes-auth-path` option.
+The import target is the **parent** of the exported path (`secret`, not `secret/A`), because the export keeps the last path segment as the top-level key. Importing into `secret/A` would recreate everything under `secret/A/A/...`.
 
-```yaml
-command: ["./medusa", "export", "$(VAULT_PATH)", "--kubernetes", "--role=default", "-o", "/backup/backup.vault"]
-```
-
-### Further customization
-This only serves as an example as to how you could use `Medusa` to take a backup of Vault from a given location. 
-
-The first this you should change is the Volume. We recommend using a storageClass that makes sense in your environment.
-
-### Cleanup
-To cleanup, run this
-```
+## Cleanup
+```bash
 kubectl delete -f cronjob.yaml
-kubectl delete -f secret.yaml
+kubectl delete -f pvc.yaml
+kubectl delete -f serviceaccount.yaml
 kubectl delete -f configmap.yaml
+kubectl delete configmap medusa-trust
+kubectl delete secret medusa-signing-key
 ```
-

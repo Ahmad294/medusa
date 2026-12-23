@@ -17,7 +17,10 @@ func (client *Client) CollectPaths(path string) ([]string, error) {
 
 	for _, key := range folder {
 		strKey := fmt.Sprintf("%v", key)
-		newPath := path + strKey
+		newPath, err := childPath(path, strKey)
+		if err != nil {
+			return nil, err
+		}
 		newPath = CleanupPath(newPath)
 
 		if IsFolder(strKey) {
@@ -37,6 +40,10 @@ func (client *Client) CollectPaths(path string) ([]string, error) {
 
 // SecretDelete deletet a Vault secret by given path
 func (client *Client) SecretDelete(path string) (*api.Secret, error) {
+	if err := ValidateSecretPath(path); err != nil {
+		return nil, err
+	}
+
 	infix := "/metadata"
 
 	if client.engineType == "kv1" {

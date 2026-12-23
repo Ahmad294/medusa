@@ -21,5 +21,11 @@ bin/
 
 # Local config files
 .env
-./*.json
-./*.yaml
+/*.json
+/*.yaml
+/token
+# Keys, certificates and encrypted or plaintext exports
+*.key
+*.crt
+*.enc
+*.vault

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jonasvinther/medusa/pkg/encrypt"
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 
 	"github.com/spf13/cobra"
@@ -15,7 +14,7 @@ func init() {
 	exportCmd.PersistentFlags().StringP("format", "f", "yaml", "Specify the export format [yaml|json]")
 	exportCmd.PersistentFlags().StringP("output", "o", "", "Write to file instead of stdout")
 	exportCmd.PersistentFlags().BoolP("encrypt", "e", false, "Encrypt the exported Vault data")
-	exportCmd.PersistentFlags().StringP("public-key", "p", "", "Location of the RSA public key")
+	addEncryptFlags(exportCmd)
 	exportCmd.PersistentFlags().StringP("engine-type", "m", "kv2", "Specify the secret engine type [kv1|kv2]")
 	exportCmd.PersistentFlags().BoolP("display-keys-only", "", false, "Display only keys of secrets but not their values")
 }
@@ -27,20 +26,18 @@ var exportCmd = &cobra.Command{
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
-		vaultAddr, _ := cmd.Flags().GetString("address")
-		vaultToken, _ := cmd.Flags().GetString("token")
-		vaultRole, _ := cmd.Flags().GetString("role")
-		kubernetes, _ := cmd.Flags().GetBool("kubernetes")
-		authPath, _ := cmd.Flags().GetString("kubernetes-auth-path")
-		insecure, _ := cmd.Flags().GetBool("insecure")
-		namespace, _ := cmd.Flags().GetString("namespace")
 		engineType, _ := cmd.Flags().GetString("engine-type")
 		doEncrypt, _ := cmd.Flags().GetBool("encrypt")
 		exportFormat, _ := cmd.Flags().GetString("format")
 		output, _ := cmd.Flags().GetString("output")
 		keysOnly, _ := cmd.Flags().GetBool("display-keys-only")
 
-		client := vaultengine.NewClient(vaultAddr, vaultToken, insecure, namespace, vaultRole, kubernetes, authPath)
+		client, err := newVaultClient(cmd)
+		if err != nil {
+			return err
+		}
+		defer closeVaultClient(cmd, client)
+
 		engine, path, err := client.MountpathSplitPrefix(path)
 		if err != nil {
 			fmt.Println(err)
@@ -57,10 +54,7 @@ var exportCmd = &cobra.Command{
 		}
 
 		if keysOnly {
-			err = removeValues(exportData)
-			if err != nil {
-				return err
-			}
+			removeValues(exportData)
 		}
 
 		// Convert export to json or yaml
@@ -81,29 +75,15 @@ var exportCmd = &cobra.Command{
 		}
 
 		if doEncrypt {
-			publicKeyPath, _ := cmd.Flags().GetString("public-key")
-			encryptedKey, encryptedData := encrypt.Encrypt(publicKeyPath, output, data)
+			encrypted, err := encryptWithFlags(cmd, data, vaultSource(client.Address(), engine, path))
+			if err != nil {
+				return err
+			}
 
 			if output == "" {
-				fmt.Println(string([]byte(encryptedData)))
-				fmt.Println(string(encryptedKey))
+				fmt.Print(string(encrypted))
 			} else {
-				// Write to file
-				// First encrypted data
-				err = vaultengine.WriteToFile(output, []byte(encryptedData))
-				if err != nil {
-					return err
-				}
-				err = vaultengine.AppendStringToFile(output, "\n")
-				if err != nil {
-					return err
-				}
-				// Then encrypted AES key
-				err = vaultengine.AppendStringToFile(output, encryptedKey)
-				if err != nil {
-					return err
-				}
-				err = vaultengine.AppendStringToFile(output, "\n")
+				err = vaultengine.WriteToFile(output, encrypted)
 				if err != nil {
 					return err
 				}
@@ -123,18 +103,18 @@ var exportCmd = &cobra.Command{
 	},
 }
 
-func removeValues(exportData vaultengine.Folder) error {
+// removeValues replaces every secret value with a mask, keeping only the
+// folder and key structure. Any value that is not a folder is masked,
+// whatever its type: an unexpected type must never end up printed.
+func removeValues(exportData vaultengine.Folder) {
 	for k, v := range exportData {
 		switch r := v.(type) {
 		case vaultengine.Folder:
 			removeValues(r)
 		case map[string]interface{}:
 			removeValues(r)
-		case string:
-			exportData[k] = "********"
 		default:
-			return errors.New(fmt.Sprintf("Unknown type %T", r))
+			exportData[k] = "********"
 		}
 	}
-	return nil
 }

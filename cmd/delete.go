@@ -3,8 +3,6 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/jonasvinther/medusa/pkg/vaultengine"
-
 	"github.com/manifoldco/promptui"
 	"github.com/spf13/cobra"
 )
@@ -22,18 +20,16 @@ var deleteCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
-		vaultAddr, _ := cmd.Flags().GetString("address")
-		vaultToken, _ := cmd.Flags().GetString("token")
-		insecure, _ := cmd.Flags().GetBool("insecure")
-		vaultRole, _ := cmd.Flags().GetString("role")
-		kubernetes, _ := cmd.Flags().GetBool("kubernetes")
-		authPath, _ := cmd.Flags().GetString("kubernetes-auth-path")
-		namespace, _ := cmd.Flags().GetString("namespace")
 		engineType, _ := cmd.Flags().GetString("engine-type")
 		isApproved, _ := cmd.Flags().GetBool("auto-approve")
 
 		// Setup Vault client
-		client := vaultengine.NewClient(vaultAddr, vaultToken, insecure, namespace, vaultRole, kubernetes, authPath)
+		client, err := newVaultClient(cmd)
+		if err != nil {
+			return err
+		}
+		defer closeVaultClient(cmd, client)
+
 		engine, path, err := client.MountpathSplitPrefix(path)
 		if err != nil {
 			fmt.Println(err)
@@ -75,7 +71,9 @@ var deleteCmd = &cobra.Command{
 		// Perform deletion of the secrets
 		if isApproved {
 			for _, key := range secretPaths {
-				client.SecretDelete(key)
+				if _, err := client.SecretDelete(key); err != nil {
+					return err
+				}
 			}
 			fmt.Printf("The secrets has now been deleted\n")
 		}

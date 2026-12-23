@@ -27,7 +27,7 @@ func (client *Client) FolderExport(path string) (Folder, error) {
 }
 
 // buildFolderStructure creates the base tree structure
-func buildFolderStructure(parentFolder *Folder, parts []string, subFolders Folder) error {
+func buildFolderStructure(parentFolder *Folder, parts []string, subFolders Folder) {
 	nextPart := parts[0]
 	parts = parts[1:]
 	newSubFolder := make(Folder)
@@ -45,8 +45,6 @@ func buildFolderStructure(parentFolder *Folder, parts []string, subFolders Folde
 		buildFolderStructure(&newSubFolder, parts, subFolders)
 		(*parentFolder)[nextPart] = newSubFolder
 	}
-
-	return nil
 }
 
 // PathReader recursively reads the provided path and all subpaths
@@ -58,7 +56,10 @@ func (client *Client) PathReader(parentFolder *Folder, path string) error {
 
 	for _, key := range folder {
 		strKey := fmt.Sprintf("%v", key)
-		newPath := path + strKey
+		newPath, err := childPath(path, strKey)
+		if err != nil {
+			return err
+		}
 
 		if IsFolder(strKey) {
 			subFolder := make(Folder)

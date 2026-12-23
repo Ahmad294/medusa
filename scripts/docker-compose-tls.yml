@@ -1,11 +1,10 @@
-version: "3.8"
 services:
   vault:
-    image: hashicorp/vault:latest
+    image: hashicorp/vault:1.18.5
     container_name: vault
     restart: on-failure:10
     ports:
-      - "8201:8201"
+      - "127.0.0.1:8201:8201"
     environment:
       VAULT_ADDR: 'https://0.0.0.0:8201'
       VAULT_LOCAL_CONFIG: '{"listener": [{"tcp":{"address": "0.0.0.0:8201","tls_disable":"0", "tls_cert_file":"/data/vault-volume/vault.local.crt", "tls_key_file":"/data/vault-volume/vault.local.key"}}], "default_lease_ttl": "168h", "max_lease_ttl": "720h"}, "ui": true}'
@@ -14,7 +13,8 @@ services:
     cap_add:
       - IPC_LOCK
     volumes:
-      - /tmp/vault/data:/data
+      # Per-user certificate directory, set by start-vault.sh.
+      - ${MEDUSA_VAULT_DIR:?run start-vault.sh instead}:/data/vault-volume:ro
     healthcheck:
       retries: 5
     command: server -dev -dev-root-token-id="$VAULT_TOKEN"
