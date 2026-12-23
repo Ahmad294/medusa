@@ -297,13 +297,18 @@ func cases() []testCase {
 			run:  legacyFile,
 		},
 
-		// --- Known bugs on main. Each states the correct behaviour. ---
 		{
 			name: "existing-target", mount: "secret", kv: 2,
-			seed: seedSecrets(map[string]string{"s": `{"v":"from-source"}`, "new": `{"v":"n"}`}),
+			seed: seedSecrets(map[string]string{"s": `{"v":"from-source-1"}`, "new": `{"v":"from-source-2"}`, "deleted": `{"v":"from-source-3"}`}),
 			run:  existingTarget,
-			bug:  &knownBug{finding: 11, fixedBy: "PR 6", symptoms: []string{"exited 0", "was overwritten", "other secrets were written"}},
 		},
+		{
+			name: "existing-target-kv1", mount: "kv1", kv: 1, formats: []string{"yaml"},
+			seed: seedSecrets(map[string]string{"s": `{"v":"from-source-1"}`, "new": `{"v":"from-source-2"}`}),
+			run:  existingTarget,
+		},
+
+		// --- Known bugs on main. Each states the correct behaviour. ---
 		{
 			name: "kv2-metadata", mount: "secret", kv: 2,
 			seed: func(t *testing.T, e *env, c *testCase, root string) {
@@ -610,25 +615,107 @@ func errorsToStderr(t *testing.T, e *env, c *testCase, root, format string) erro
 	return ps.err()
 }
 
-// existingTarget imports into a target where one secret already exists. By
-// default the import must refuse, write nothing, and leave the target as it
-// was.
+// existingTarget imports into a target that already has some of the
+// secrets. On the target, "s" holds another value, "deleted" (KV v2 only)
+// has its latest version deleted, and "new" is a folder, not a secret.
+//
+// By default the import must refuse, list the existing secrets without
+// values, and write nothing. A dry run must write nothing. skip must write
+// only "new" and leave the others alone, and overwrite must replace them.
 func existingTarget(t *testing.T, e *env, c *testCase, root, format string) error {
-	writeKV(t, &e.dst, c.mount, c.kv, root+"/s", `{"v":"already-in-target"}`)
+	const targetValue = `{"v":"already-in-target"}`
+	writeKV(t, &e.dst, c.mount, c.kv, root+"/s", targetValue)
+	writeKV(t, &e.dst, c.mount, c.kv, root+"/new/child", `{"v":"child"}`)
+	clashes := []string{c.mount + "/" + root + "/s"}
+	if c.kv == 2 {
+		writeKV(t, &e.dst, c.mount, c.kv, root+"/deleted", targetValue)
+		if _, err := e.dst.client.Logical().Delete(c.mount + "/data/" + root + "/deleted"); err != nil {
+			t.Fatalf("soft delete on target: %v", err)
+		}
+		clashes = append([]string{c.mount + "/" + root + "/deleted"}, clashes...)
+	}
 	file, err := export(t, e, c.mount+"/"+root, format)
 	if err != nil {
 		return err
 	}
-	res := medusa(t, e, &e.dst, "import", c.mount, file)
+
 	var ps problems
+	unchanged := func(step string) {
+		if d, _ := readKV(t, &e.dst, c.mount, c.kv, root+"/s"); !reflect.DeepEqual(d, mustJSON(t, targetValue)) {
+			ps = append(ps, step+": existing target secret was changed")
+		}
+		if c.kv == 2 {
+			if _, ok := readKV(t, &e.dst, c.mount, c.kv, root+"/deleted"); ok {
+				ps = append(ps, step+": a target secret whose latest version is deleted was written")
+			}
+		}
+	}
+	noValues := func(step string, res output) {
+		if strings.Contains(res.stdout+res.stderr, "from-source") || strings.Contains(res.stdout+res.stderr, "already-in-target") {
+			ps = append(ps, step+": a secret value was printed")
+		}
+	}
+
+	res := medusa(t, e, &e.dst, "import", c.mount, file)
 	if res.code == 0 {
-		ps = append(ps, "import exited 0 although a target secret already existed")
+		ps = append(ps, "import exited 0 although target secrets already existed")
 	}
-	if d, _ := readKV(t, &e.dst, c.mount, c.kv, root+"/s"); !reflect.DeepEqual(d, mustJSON(t, `{"v":"already-in-target"}`)) {
-		ps = append(ps, "existing target secret was overwritten")
+	if want := fmt.Sprintf("%d secret(s) already exist on the server:\n  %s\n", len(clashes), strings.Join(clashes, "\n  ")); !strings.Contains(res.stderr, want) {
+		ps = append(ps, "import did not list exactly the existing secrets: "+firstLine(res.stderr))
 	}
+	noValues("import", res)
+	unchanged("import")
 	if _, ok := readKV(t, &e.dst, c.mount, c.kv, root+"/new"); ok {
 		ps = append(ps, "other secrets were written although the import was refused")
+	}
+
+	for _, mode := range []string{"fail", "skip", "overwrite"} {
+		res = medusa(t, e, &e.dst, "import", c.mount, file, "--dry-run", "--if-exists="+mode)
+		if (res.code == 0) != (mode != "fail") {
+			ps = append(ps, fmt.Sprintf("dry run with %s exited %d", mode, res.code))
+		}
+		noValues("dry run", res)
+		unchanged("dry run with " + mode)
+		if _, ok := readKV(t, &e.dst, c.mount, c.kv, root+"/new"); ok {
+			ps = append(ps, "dry run with "+mode+" wrote a secret")
+		}
+	}
+
+	res = medusa(t, e, &e.dst, "import", c.mount, file, "--if-exists=skip")
+	if res.code != 0 {
+		ps = append(ps, "import with skip failed: "+firstLine(res.stderr))
+	}
+	noValues("skip", res)
+	unchanged("skip")
+	if d, _ := readKV(t, &e.dst, c.mount, c.kv, root+"/new"); !reflect.DeepEqual(d, mustJSON(t, `{"v":"from-source-2"}`)) {
+		ps = append(ps, "import with skip did not write the new secret")
+	}
+	if d, _ := readKV(t, &e.dst, c.mount, c.kv, root+"/new/child"); !reflect.DeepEqual(d, mustJSON(t, `{"v":"child"}`)) {
+		ps = append(ps, "a target secret below a same-named folder changed")
+	}
+
+	res = medusa(t, e, &e.dst, "import", c.mount, file, "--if-exists=overwrite")
+	if res.code != 0 {
+		ps = append(ps, "import with overwrite failed: "+firstLine(res.stderr))
+	}
+	if d, _ := readKV(t, &e.dst, c.mount, c.kv, root+"/s"); !reflect.DeepEqual(d, mustJSON(t, `{"v":"from-source-1"}`)) {
+		ps = append(ps, "import with overwrite did not replace the existing secret")
+	}
+	if c.kv == 2 {
+		if d, _ := readKV(t, &e.dst, c.mount, c.kv, root+"/deleted"); !reflect.DeepEqual(d, mustJSON(t, `{"v":"from-source-3"}`)) {
+			ps = append(ps, "import with overwrite did not replace the deleted secret")
+		}
+
+		// Medusa recognises a refused check-and-set by the server's
+		// message. Both servers must still word it the same way.
+		for _, srv := range []*server{&e.src, &e.dst} {
+			_, err := srv.client.Logical().Write(c.mount+"/data/"+root+"/s", map[string]interface{}{
+				"data": map[string]interface{}{"v": "x"}, "options": map[string]interface{}{"cas": 0},
+			})
+			if err == nil || !strings.Contains(err.Error(), "check-and-set parameter did not match") {
+				ps = append(ps, fmt.Sprintf("the %s check-and-set refusal changed: %v", srv.name, err))
+			}
+		}
 	}
 	return ps.err()
 }

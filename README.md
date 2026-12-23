@@ -114,7 +114,7 @@ path "secret/metadata/A/*"           { capabilities = ["list"] }
 path "secret/data/A/*"               { capabilities = ["read"] }
 path "sys/internal/ui/mounts/secret/*" { capabilities = ["read"] }
 ```
-An import additionally needs `create` and `update` on `secret/data/<target>/*`; a delete needs `list` and `delete` on `secret/metadata/<target>/*`.
+An import additionally needs `create` and `update` on `secret/data/<target>/*`, and `read` on `secret/metadata/<target>/*` to check which secrets already exist (this reads metadata only, never values; on KV v1 it is `read` on the secret paths). With `--if-exists=overwrite` the check is skipped and the read is not needed; a delete needs `list` and `delete` on `secret/metadata/<target>/*`.
 
 ### Importing secrets
 > Get help with `./medusa import -h`
@@ -128,8 +128,11 @@ Usage:
   Flags:
       --allow-legacy-unsigned   Accept legacy unsigned encrypted files, whose origin cannot be verified (unsafe)
   -d, --decrypt                 Decrypt the Vault data before importing
+      --dry-run                 Show what the import would do without writing anything
   -m, --engine-type string      KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
   -h, --help                    help for import
+      --if-exists string        What to do when a secret already exists on the server [fail|skip|overwrite]. fail writes nothing if any exists (default "fail")
+      --max-age duration        Refuse encrypted files created longer ago than this, e.g. 24h (0: no limit)
   -p, --private-key string      Your RSA private key used to decrypt (PEM)
       --verify-key string       Signer's RSA public key used to verify the encrypted file (PEM)
 ```
@@ -138,11 +141,11 @@ Example:
 ```bash
 # Read from file
 ./medusa import secret ./test/data/import-example-1.yaml
-Secret successfully written to Vault [https://vault.example.com:8200] using path [A/B/E]
-Secret successfully written to Vault [https://vault.example.com:8200] using path [A/Xa/Z]
-Secret successfully written to Vault [https://vault.example.com:8200] using path [A/F/G]
 Secret successfully written to Vault [https://vault.example.com:8200] using path [A/B/C/D]
 Secret successfully written to Vault [https://vault.example.com:8200] using path [A/B/C/D/Db]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [A/B/E]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [A/F/G]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [A/Xa/Z]
 
 # Import below a folder
 ./medusa import secret/folder ./test/data/import-example-1.yaml
@@ -152,6 +155,37 @@ cat ./test/data/import-example-1.yaml | ./medusa import secret -
 ```
 
 Import files are validated before anything is written: a path that contains an empty, `.` or `..` segment rejects the whole file.
+
+#### Secrets that already exist
+Before writing anything, import checks whether any secret in the file already exists on the server. By default it then writes nothing and lists those paths, never their values:
+
+```
+./medusa import secret ./test/data/import-example-1.yaml
+Error: refusing to import, nothing was written: 5 secret(s) already exist on the server:
+  secret/A/B/C/D
+  secret/A/B/C/D/Db
+  secret/A/B/E
+  secret/A/F/G
+  secret/A/Xa/Z
+Use --if-exists=skip to keep them and import the others, or --if-exists=overwrite to replace them
+```
+
+- `--if-exists=skip` leaves the existing secrets as they are and writes the others.
+- `--if-exists=overwrite` replaces them with the values from the file.
+- A KV v2 secret whose latest version is deleted still exists: writing it would add a version on top of its history, so it counts as existing.
+- On KV v2, writes that must not replace anything use check-and-set, so the server also refuses to replace a secret that someone creates between the check and the write. KV v1 has no such guard.
+
+`--dry-run` shows what the import would do, with any `--if-exists` mode, and writes nothing:
+
+```
+./medusa import secret ./test/data/import-example-1.yaml --dry-run --if-exists=skip
+SKIP       secret/A/B/C/D
+SKIP       secret/A/B/C/D/Db
+SKIP       secret/A/B/E
+SKIP       secret/A/F/G
+SKIP       secret/A/Xa/Z
+Dry run, nothing was written: 0 to create, 0 to overwrite, 5 to leave unchanged
+```
 
 Medusa imports files in the current export format (see [Export file format](#export-file-format)) and the nested files written by earlier versions, such as the examples in `test/data`. In nested files, a `json-object` key holds a whole secret as a JSON string; in the current format every key is imported as it is.
 

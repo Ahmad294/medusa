@@ -32,6 +32,18 @@ func (f *fakeVault) writes() []request {
 	return w
 }
 
+func (f *fakeVault) reads() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var r []string
+	for _, req := range f.requests {
+		if req.method == http.MethodGet && !strings.Contains(req.path, "/sys/internal/ui/mounts/") {
+			r = append(r, req.path)
+		}
+	}
+	return r
+}
+
 // startFakeVault returns the server address and a token file.
 func startFakeVault(t *testing.T, mountStatus int, mountBody string) (*fakeVault, string, string) {
 	t.Helper()
@@ -44,6 +56,13 @@ func startFakeVault(t *testing.T, mountStatus int, mountBody string) (*fakeVault
 		w.Header().Set("Content-Type", "application/json")
 		list := r.URL.Query().Get("list") == "true"
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/denied"):
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`{"errors":["1 error occurred:\n\t* permission denied\n\n"]}`))
+		case r.Method != http.MethodGet && strings.HasSuffix(r.URL.Path, "/race"):
+			// A secret created by someone else after the check.
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"errors":["check-and-set parameter did not match the current version"]}`))
 		case strings.HasPrefix(r.URL.Path, "/v1/sys/internal/ui/mounts/"):
 			w.WriteHeader(mountStatus)
 			w.Write([]byte(mountBody))
@@ -54,6 +73,8 @@ func startFakeVault(t *testing.T, mountStatus int, mountBody string) (*fakeVault
 			w.Write([]byte(`{"errors":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/secret/data/app/db":
 			w.Write([]byte(`{"data":{"data":{"user":"u"},"metadata":{"deletion_time":"","destroyed":false}}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/secret/metadata/app/db":
+			w.Write([]byte(`{"data":{"current_version":1,"versions":{"1":{"deletion_time":"","destroyed":false}}}}`))
 		case r.Method == http.MethodGet:
 			w.WriteHeader(http.StatusNotFound)
 			w.Write([]byte(`{"errors":[]}`))

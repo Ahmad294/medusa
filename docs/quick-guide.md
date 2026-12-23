@@ -16,22 +16,21 @@ Medusa import will take a [vault path] with [flags]
 Example:
 ```
 ./medusa import secret ./test/data/import-example-1.yaml
-Secret successfully written to Vault instance on path [/A/B/E]
-Secret successfully written to Vault instance on path [/A/Xa/Z]
-Secret successfully written to Vault instance on path [/A/F/G]
-Secret successfully written to Vault instance on path [/A/B/C/D]
-Secret successfully written to Vault instance on path [/A/B/C/D/Db]
-
-
+Secret successfully written to Vault [https://vault.example.com:8200] using path [A/B/C/D]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [A/B/C/D/Db]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [A/B/E]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [A/F/G]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [A/Xa/Z]
 
 ./medusa import secret/folder ./test/data/import-example-1.yaml
-Secret successfully written to Vault instance on path [folder/A/F/G]
-Secret successfully written to Vault instance on path [folder/A/B/C/D]
-Secret successfully written to Vault instance on path [folder/A/B/C/D/Db]
-Secret successfully written to Vault instance on path [folder/A/B/E]
-Secret successfully written to Vault instance on path [folder/A/Xa/Z]
-
+Secret successfully written to Vault [https://vault.example.com:8200] using path [folder/A/B/C/D]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [folder/A/B/C/D/Db]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [folder/A/B/E]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [folder/A/F/G]
+Secret successfully written to Vault [https://vault.example.com:8200] using path [folder/A/Xa/Z]
 ```
+
+If a secret in the file already exists on the server, import writes nothing and lists it. Add `--dry-run` to see what would happen, and `--if-exists=skip` or `--if-exists=overwrite` to choose. See [Secrets that already exist](../README.md#secrets-that-already-exist).
 
 ## Exporting data
 > Get help with `./medusa export -h` and yaml is the default output format

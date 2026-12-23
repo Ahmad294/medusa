@@ -13,7 +13,7 @@ import (
 func TestImportVersionedFileWritesExactly(t *testing.T) {
 	f, addr, token := startFakeVault(t, http.StatusOK, kv2Mount)
 	file := importFile(t, "medusa_export: 2\nsecrets:\n  - path: db\n    data:\n      big: 12345678901234567890\n      n: null\n      json-object: '{\"a\":1}'\n      other: x\n  - path: empty\n    data: {}\n")
-	if _, err := runRoot(t, "import", "secret/app", file, "--address="+addr, "--token-file="+token); err != nil {
+	if _, err := runRoot(t, "import", "secret/new", file, "--address="+addr, "--token-file="+token); err != nil {
 		t.Fatal(err)
 	}
 	w := f.writes()
@@ -24,13 +24,14 @@ func TestImportVersionedFileWritesExactly(t *testing.T) {
 	for _, r := range w {
 		byPath[r.path] = r.body
 	}
-	db := byPath["/v1/secret/data/app/db"]
+	db := byPath["/v1/secret/data/new/db"]
 	for _, want := range []string{`"big":12345678901234567890`, `"n":null`, `"json-object":"{\"a\":1}"`, `"other":"x"`} {
 		if !strings.Contains(db, want) {
 			t.Fatalf("write body %s does not contain %s", db, want)
 		}
 	}
-	if got := byPath["/v1/secret/data/app/empty"]; got != `{"data":{}}` {
+	// Create-only: check-and-set version 0.
+	if got := byPath["/v1/secret/data/new/empty"]; got != `{"data":{},"options":{"cas":0}}` {
 		t.Fatalf("empty secret written as %s", got)
 	}
 }
@@ -38,10 +39,10 @@ func TestImportVersionedFileWritesExactly(t *testing.T) {
 func TestImportLegacyFileKeepsJSONObjectHandling(t *testing.T) {
 	f, addr, token := startFakeVault(t, http.StatusOK, kv2Mount)
 	file := importFile(t, "db:\n  json-object: '{\"a\":1}'\n")
-	if _, err := runRoot(t, "import", "secret/app", file, "--address="+addr, "--token-file="+token); err != nil {
+	if _, err := runRoot(t, "import", "secret/new", file, "--address="+addr, "--token-file="+token); err != nil {
 		t.Fatal(err)
 	}
-	if w := f.writes(); len(w) != 1 || w[0].body != `{"data":{"a":1}}` {
+	if w := f.writes(); len(w) != 1 || w[0].body != `{"data":{"a":1},"options":{"cas":0}}` {
 		t.Fatalf("legacy json-object not expanded: %+v", w)
 	}
 }
