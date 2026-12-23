@@ -30,7 +30,9 @@
 
 ## About
 Medusa is a cli tool currently for importing and exporting a json or yaml file into HashiCorp Vault.
-Medusa currently supports kv1 and kv2 Vault secret engines.
+Medusa currently supports kv1 and kv2 Vault secret engines. It works with HashiCorp Vault and OpenBao.
+
+Medusa asks the server which mount a path belongs to and whether it is KV v1 or v2, so `--engine-type` is not needed. If you pass it, it must match the mount, otherwise Medusa stops before reading or writing anything. If the server cannot tell Medusa the mount (for example because the token has no access to the path), Medusa stops with an error rather than guessing.
 
 ## Security
 Medusa handles Vault tokens and plaintext secrets. It is secure by default:
@@ -125,7 +127,7 @@ Usage:
   Flags:
       --allow-legacy-unsigned   Accept legacy unsigned encrypted files, whose origin cannot be verified (unsafe)
   -d, --decrypt                 Decrypt the Vault data before importing
-  -m, --engine-type string      Specify the secret engine type [kv1|kv2] (default "kv2")
+  -m, --engine-type string      KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
   -h, --help                    help for import
   -p, --private-key string      Your RSA private key used to decrypt (PEM)
       --verify-key string       Signer's RSA public key used to verify the encrypted file (PEM)
@@ -150,6 +152,8 @@ cat ./test/data/import-example-1.yaml | ./medusa import secret -
 
 Import files are validated before anything is written: a path that contains an empty, `.` or `..` segment rejects the whole file.
 
+Medusa imports files in the current export format (see [Export file format](#export-file-format)) and the nested files written by earlier versions, such as the examples in `test/data`. In nested files, a `json-object` key holds a whole secret as a JSON string; in the current format every key is imported as it is.
+
 ### Exporting secrets
 > Get help with `./medusa export -h` and yaml is the default output format
 Medusa export will take a [vault path] with [flags]
@@ -158,7 +162,7 @@ Medusa export will take a [vault path] with [flags]
   Flags:
       --display-keys-only    Display only keys of secrets but not their values
   -e, --encrypt              Encrypt the exported Vault data
-  -m, --engine-type string   Specify the secret engine type [kv1|kv2] (default "kv2")
+  -m, --engine-type string   KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
   -f, --format string        Specify the export format [yaml|json] (default "yaml")
   -h, --help                 help for export
   -o, --output string        Write to file instead of stdout
@@ -166,28 +170,41 @@ Medusa export will take a [vault path] with [flags]
   -s, --signing-key string   Your RSA private key used to sign the encrypted file (PEM, at least 3072 bits)
 ```
 
+The path can be a folder or a single secret. If the token cannot read some secrets or folders, the export reads everything else, then fails with a list of every path it could not read and writes nothing. A partial export is never produced. Errors go to stderr, so stdout carries only exported data.
+
 Example:
 
 ```
-./medusa export secret --format="yaml"
-A:
-  B:
-    C:
-      D:
-        Db:
-          DBa: value 1
-          DBb: value 2
-    E:
+./medusa export secret/A --format="yaml"
+medusa_export: 2
+secrets:
+  - path: A/B/C/D
+    data:
+      Da: Yaml value
+  - path: A/B/C/D/Db
+    data:
+      DBa: value 1
+      DBb: value 2
+  - path: A/B/E
+    data:
       Ea: value 1
       Eb: value 2
-  F:
-    G:
+  - path: A/F/G
+    data:
       Ga: value1
-  Xa:
-    Z:
+  - path: A/Xa/Z
+    data:
       Za: value 1
       Zb: value 2
 ```
+
+#### Export file format
+An export lists every secret with its full path below the mount. Importing the file at the mount (`./medusa import secret export.yaml`) recreates the same paths; importing it below a folder (`./medusa import secret/copy export.yaml`) recreates them under that folder.
+
+- Values keep their exact JSON types: numbers keep all their digits, `null` stays `null`, nested objects and lists stay nested, and strings that look like numbers or booleans stay strings.
+- Empty secrets are exported, and a secret can have the same name as a folder.
+- A KV v2 secret whose latest version is deleted or destroyed has no readable value. It is not exported, but listed under `skipped` with the reason, and reported on stderr by both export and import.
+- Reading is strict: unknown fields, duplicate paths or keys, YAML aliases and files from a newer Medusa are refused, so nothing in a file is silently ignored.
 
 `--output` files are created with owner-only permissions. Prefer `--encrypt` whenever the export leaves the machine.
 
@@ -198,7 +215,7 @@ Medusa delete will take a [vault path] with [flags]
 ```
   Flags:
   -y, --auto-approve         Skip interactive approval of plan before deletion
-  -m, --engine-type string   Specify the secret engine type [kv1|kv2] (default "kv2")
+  -m, --engine-type string   KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
   -h, --help                 help for delete
 ```
 
@@ -314,6 +331,8 @@ Medusa uses only FIPS-approved algorithms. To run them in Go's validated FIPS 14
 
 ## Help
 To test out `medusa` on your laptop, `scripts/start-vault.sh` starts a local Vault dev server with TLS on `127.0.0.1` and writes `~/.medusa/config.yaml` with its address, CA certificate and a random root token. An existing config file is backed up first.
+
+To check a full migration from HashiCorp Vault to OpenBao, `test/migration/run.sh` runs the end-to-end migration test against throwaway dev servers. See [test/migration/README.md](test/migration/README.md).
 
 ```
 Usage:
