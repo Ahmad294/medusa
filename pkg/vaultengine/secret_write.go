@@ -14,14 +14,21 @@ import (
 // folder. Files in the current format are written with WriteSecret, which
 // never interprets keys.
 func (client *Client) SecretWrite(path string, data map[string]interface{}) error {
-	if jsonVal, ok := data["json-object"]; ok {
-		obj, err := parseJSONObject(jsonVal)
-		if err != nil {
-			return fmt.Errorf("secret path [%s]: %w", path, err)
-		}
-		data = obj
+	data, err := LegacySecretData(data)
+	if err != nil {
+		return fmt.Errorf("secret path [%s]: %w", path, err)
 	}
 	return client.WriteSecret(path, data)
+}
+
+// LegacySecretData returns the data a legacy export entry stands for: the
+// parsed "json-object" value if there is one, otherwise data itself.
+func LegacySecretData(data map[string]interface{}) (map[string]interface{}, error) {
+	jsonVal, ok := data["json-object"]
+	if !ok {
+		return data, nil
+	}
+	return parseJSONObject(jsonVal)
 }
 
 // WriteSecret writes data as the new value of the secret at path, exactly

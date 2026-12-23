@@ -228,6 +228,22 @@ func cases() []testCase {
 			run:  engineTypeMismatch,
 		},
 		{
+			name: "verify-detects-drift", mount: "secret", kv: 2,
+			seed: func(t *testing.T, e *env, c *testCase, root string) {
+				seedSecrets(map[string]string{
+					"changed":  `{"k":"seed-value-1","same":"s"}`,
+					"removed":  `{"k":"seed-value-2"}`,
+					"kept":     `{"k":"seed-value-3"}`,
+					"nested/x": `{"k":"seed-value-4"}`,
+					"gone":     `{"v":"seed-value-5"}`,
+				})(t, e, c, root)
+				if _, err := e.src.client.Logical().Delete("secret/data/" + root + "/gone"); err != nil {
+					t.Fatalf("soft delete: %v", err)
+				}
+			},
+			run: verifyDetectsDrift,
+		},
+		{
 			// KV v1 stores numbers exactly. The YAML export turns integers
 			// beyond the int64 range into floats; JSON keeps them.
 			name: "big-int-kv1", mount: "kv1", kv: 1,
@@ -351,8 +367,25 @@ func roundTrip(exportArgs, importArgs []string) func(*testing.T, *env, *testCase
 		if err := importFile(t, e, c.mount, file, importArgs...); err != nil {
 			return err
 		}
-		return compareTrees(t, e, c, root)
+		if err := compareTrees(t, e, c, root); err != nil {
+			return err
+		}
+		return verifyBothSides(t, e, c, file)
 	}
+}
+
+// verifyBothSides runs medusa verify with the export file against the
+// target and the source. Both must match: the trees were just compared
+// equal, so any report is a bug in verify.
+func verifyBothSides(t *testing.T, e *env, c *testCase, file string, extra ...string) error {
+	var ps problems
+	for _, s := range []*server{&e.dst, &e.src} {
+		res := medusa(t, e, s, append([]string{"verify", c.mount, file}, extra...)...)
+		if res.code != 0 {
+			ps = append(ps, fmt.Sprintf("verify against the %s failed (exit %d): %s", s.name, res.code, firstLine(res.stdout+res.stderr)))
+		}
+	}
+	return ps.err()
 }
 
 func encryptedRoundTrip(t *testing.T, e *env, c *testCase, root, format string) error {
@@ -372,7 +405,51 @@ func encryptedRoundTrip(t *testing.T, e *env, c *testCase, root, format string) 
 	if err := importFile(t, e, c.mount, file, "--decrypt", "--private-key", enc, "--verify-key", sigPub); err != nil {
 		return err
 	}
-	return compareTrees(t, e, c, root)
+	if err := compareTrees(t, e, c, root); err != nil {
+		return err
+	}
+	return verifyBothSides(t, e, c, file, "--decrypt", "--private-key", enc, "--verify-key", sigPub)
+}
+
+// verifyDetectsDrift imports an export, then changes the target: one secret
+// gets a new value, one is removed, one is added, and a secret that was
+// deleted at the source is written back. verify must report exactly these,
+// without printing any value.
+func verifyDetectsDrift(t *testing.T, e *env, c *testCase, root, format string) error {
+	file, err := export(t, e, c.mount+"/"+root, format)
+	if err != nil {
+		return err
+	}
+	if err := importFile(t, e, c.mount, file); err != nil {
+		return err
+	}
+
+	writeKV(t, &e.dst, c.mount, c.kv, root+"/changed", `{"k":"drift-value-changed","same":"s"}`)
+	if _, err := e.dst.client.Logical().Delete(c.mount + "/metadata/" + root + "/removed"); err != nil {
+		t.Fatalf("delete on target: %v", err)
+	}
+	writeKV(t, &e.dst, c.mount, c.kv, root+"/added", `{"k":"drift-value-added"}`)
+	writeKV(t, &e.dst, c.mount, c.kv, root+"/gone", `{"v":"drift-value-back"}`)
+
+	res := medusa(t, e, &e.dst, "verify", c.mount, file)
+	var ps problems
+	if res.code == 0 {
+		ps = append(ps, "verify exited 0 although the target drifted")
+	}
+	want := []string{
+		"EXTRA      " + c.mount + "/" + root + "/added",
+		"DIFFERENT  " + c.mount + "/" + root + "/changed  (keys: k)",
+		"EXTRA      " + c.mount + "/" + root + "/gone  (left out by the export (latest version is deleted) but present on the server)",
+		"MISSING    " + c.mount + "/" + root + "/removed",
+		"4 secret(s) checked: 2 matched, 1 missing, 1 different, 2 extra",
+	}
+	if got := strings.TrimSpace(res.stdout); got != strings.Join(want, "\n") {
+		ps = append(ps, fmt.Sprintf("unexpected verify report:\n%s", got))
+	}
+	if strings.Contains(res.stdout+res.stderr, "drift-value") || strings.Contains(res.stdout+res.stderr, "seed-value") {
+		ps = append(ps, "verify printed a secret value")
+	}
+	return ps.err()
 }
 
 // softDeleted requires a secret whose latest version is deleted to stay out

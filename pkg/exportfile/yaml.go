@@ -44,6 +44,7 @@ func marshalYAML(d *Document) ([]byte, error) {
 
 	top := mapping(
 		pair{versionKey, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(Version)}},
+		pair{"root", str(d.Root)},
 		pair{"secrets", secrets},
 	)
 	if len(d.Skipped) > 0 {

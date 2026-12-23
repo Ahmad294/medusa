@@ -26,8 +26,6 @@ var importCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
 		file := args[1]
-		doDecrypt, _ := cmd.Flags().GetBool("decrypt")
-
 		client, err := newVaultClient(cmd)
 		if err != nil {
 			return err
@@ -39,20 +37,7 @@ var importCmd = &cobra.Command{
 			return err
 		}
 
-		var data []byte
-		switch {
-		case doDecrypt:
-			data, err = decryptFileWithFlags(cmd, file)
-		case file == "-":
-			data, err = importer.ReadLimited(cmd.InOrStdin())
-		default:
-			data, err = importer.ReadFromFile(file)
-		}
-		if err != nil {
-			return err
-		}
-
-		plan, err := importer.Parse(data)
+		plan, err := readPlan(cmd, file)
 		if err != nil {
 			return err
 		}
@@ -100,4 +85,24 @@ var importCmd = &cobra.Command{
 
 		return nil
 	},
+}
+
+// readPlan reads an export file from a path or, for "-", from stdin, and
+// decrypts it when --decrypt is set.
+func readPlan(cmd *cobra.Command, file string) (*importer.Plan, error) {
+	doDecrypt, _ := cmd.Flags().GetBool("decrypt")
+	var data []byte
+	var err error
+	switch {
+	case doDecrypt:
+		data, err = decryptFileWithFlags(cmd, file)
+	case file == "-":
+		data, err = importer.ReadLimited(cmd.InOrStdin())
+	default:
+		data, err = importer.ReadFromFile(file)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return importer.Parse(data)
 }

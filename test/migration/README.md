@@ -4,7 +4,10 @@ An end-to-end test of what Medusa is used for: exporting secrets from
 HashiCorp Vault and importing them into OpenBao. It seeds a Vault 1.18.5
 source with edge cases, runs the real `medusa` binary to export and import
 each one into an OpenBao 2.7.4 target, then compares both sides: paths,
-keys, values and JSON types.
+keys, values and JSON types. After each round trip it also runs
+`medusa verify` with the export file against both servers, which must
+report a match, and the `verify-detects-drift` case changes the target to
+check that verify reports every difference without printing a value.
 
 ## Running it
 

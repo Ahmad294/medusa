@@ -11,6 +11,8 @@ import (
 // tricky holds values that a lossy format would change.
 func tricky() *Document {
 	return &Document{
+		Root:    "app",
+		HasRoot: true,
 		Secrets: []Secret{
 			{Path: "app/both", Data: map[string]interface{}{"child": "scalar", "k": "v"}},
 			{Path: "app/both/child", Data: map[string]interface{}{"z": "in-child"}},
@@ -72,7 +74,7 @@ func TestYAMLLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "medusa_export: 2\nsecrets:\n  - path: app/db\n    data:\n      port: 5432\n      user: u\n"
+	want := "medusa_export: 2\nroot: \"\"\nsecrets:\n  - path: app/db\n    data:\n      port: 5432\n      user: u\n"
 	if y := mustYAML(t, map[string]interface{}{"a": "on", "b": "No"}); !strings.Contains(y, `a: "on"`) || !strings.Contains(y, `b: "No"`) {
 		t.Fatalf("YAML 1.1 boolean words must be quoted:\n%s", y)
 	}
@@ -175,4 +177,18 @@ func mustYAML(t *testing.T, data map[string]interface{}) string {
 		t.Fatal(err)
 	}
 	return string(out)
+}
+
+func TestRoot(t *testing.T) {
+	d, err := Unmarshal([]byte("medusa_export: 2\nroot: /app/db/\nsecrets: []\n"))
+	if err != nil || !d.HasRoot || d.Root != "app/db" {
+		t.Fatalf("root: %+v %v", d, err)
+	}
+	d, err = Unmarshal([]byte("medusa_export: 2\nsecrets: []\n"))
+	if err != nil || d.HasRoot {
+		t.Fatalf("a file without root must say so: %+v %v", d, err)
+	}
+	if _, err := Unmarshal([]byte("medusa_export: 2\nroot: [a]\nsecrets: []\n")); err == nil || !strings.Contains(err.Error(), `"root" must be a string`) {
+		t.Fatalf("expected a root type error, got %v", err)
+	}
 }

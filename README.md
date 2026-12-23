@@ -19,6 +19,7 @@
   * [Setting up Medusa](#setting-up-medusa)
   * [Importing secrets](#importing-secrets)
   * [Exporting secrets](#exporting-secrets)
+  * [Verifying secrets](#verifying-secrets)
   * [Deleting secrets](#deleting-secrets)
   * [Decrypt secrets](#decrypt-secrets)
   * [Encrypt secrets](#encrypt-secrets)
@@ -177,6 +178,7 @@ Example:
 ```
 ./medusa export secret/A --format="yaml"
 medusa_export: 2
+root: A
 secrets:
   - path: A/B/C/D
     data:
@@ -199,7 +201,7 @@ secrets:
 ```
 
 #### Export file format
-An export lists every secret with its full path below the mount. Importing the file at the mount (`./medusa import secret export.yaml`) recreates the same paths; importing it below a folder (`./medusa import secret/copy export.yaml`) recreates them under that folder.
+An export lists every secret with its full path below the mount, and `root` records the path that was exported. Importing the file at the mount (`./medusa import secret export.yaml`) recreates the same paths; importing it below a folder (`./medusa import secret/copy export.yaml`) recreates them under that folder.
 
 - Values keep their exact JSON types: numbers keep all their digits, `null` stays `null`, nested objects and lists stay nested, and strings that look like numbers or booleans stay strings.
 - Empty secrets are exported, and a secret can have the same name as a folder.
@@ -207,6 +209,50 @@ An export lists every secret with its full path below the mount. Importing the f
 - Reading is strict: unknown fields, duplicate paths or keys, YAML aliases and files from a newer Medusa are refused, so nothing in a file is silently ignored.
 
 `--output` files are created with owner-only permissions. Prefer `--encrypt` whenever the export leaves the machine.
+
+### Verifying secrets
+> Get help with `./medusa verify -h`
+Medusa verify will take a [vault path] and an export file, the same as import, and check that the server holds exactly the secrets in the file. It reads the server and writes nothing.
+
+```
+  Flags:
+      --allow-legacy-unsigned   Accept legacy unsigned encrypted files, whose origin cannot be verified (unsafe)
+  -d, --decrypt                 Decrypt the export file before verifying
+  -m, --engine-type string      KV version of the mount [kv1|kv2]. Detected from the server; if given, it must match
+  -h, --help                    help for verify
+      --max-age duration        Refuse encrypted files created longer ago than this, e.g. 24h (0: no limit)
+  -p, --private-key string      Your RSA private key used to decrypt (PEM)
+      --verify-key string       Signer's RSA public key used to verify the encrypted file (PEM)
+```
+
+A secret is reported as:
+- `MISSING` when the file has it and the server does not;
+- `DIFFERENT` when the server has other data, with the names of the keys that differ;
+- `EXTRA` when the server has a secret below the exported path that the file does not, or a secret the export left out because it was deleted at the source.
+
+Only paths and key names are printed, never values. The exit code is non-zero if anything is reported, so verify can gate a script.
+
+To check a migration, run verify against the target after the import, and against the source to check that nothing changed there since the export:
+
+```
+./medusa export secret/A -o export.yaml          # source
+./medusa import secret export.yaml               # target
+./medusa verify secret export.yaml               # target
+5 secret(s) checked: 5 matched, 0 missing, 0 different, 0 extra
+```
+
+When something does not match:
+
+```
+./medusa verify secret export.yaml
+DIFFERENT  secret/A/B/E  (keys: Ea)
+MISSING    secret/A/F/G
+EXTRA      secret/A/Xa/New
+5 secret(s) checked: 3 matched, 1 missing, 1 different, 1 extra
+Error: verification failed: 3 problem(s); the server does not match export.yaml
+```
+
+Values are compared exactly; numbers are compared by value, so `1.0` and `1` match. Files written by earlier Medusa versions do not record the exported path, so for them only the secrets in the file are checked and extra secrets on the server are not looked for.
 
 ### Deleting secrets
 > Get help with `./medusa delete -h`
@@ -346,6 +392,7 @@ Available Commands:
   export      Export Vault secrets as yaml
   help        Help about any command
   import      Import a yaml file into a Vault instance
+  verify      Check that the secrets on the server match an export file
   version     Print the version number of Medusa
 
 Use "medusa [command] --help" for more information about a command.

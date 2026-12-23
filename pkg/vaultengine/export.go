@@ -10,6 +10,10 @@ import (
 	"github.com/jonasvinther/medusa/pkg/exportfile"
 )
 
+// ErrNothingToExport means that there is neither a folder nor a secret at
+// the path given to Export.
+var ErrNothingToExport = errors.New("nothing to export")
+
 // Export reads every secret below path, which is relative to the mount and
 // may be a folder or a single secret. Every secret is kept with its full
 // path below the mount and its data exactly as the server returned it,
@@ -25,7 +29,7 @@ import (
 // a safe path segment, stop at once.
 func (client *Client) Export(path string) (*exportfile.Document, error) {
 	root := strings.TrimPrefix(path, "/")
-	doc := &exportfile.Document{}
+	doc := &exportfile.Document{Root: strings.Trim(root, "/"), HasRoot: true}
 
 	keys, err := client.FolderRead(root)
 	if errors.Is(err, ErrNoKeys) {
@@ -50,7 +54,7 @@ func (client *Client) Export(path string) (*exportfile.Document, error) {
 func (client *Client) exportSecret(doc *exportfile.Document, path string) error {
 	path = strings.Trim(path, "/")
 	if path == "" {
-		return fmt.Errorf("nothing to export at %s: the mount is empty", client.displayPath(""))
+		return fmt.Errorf("%w at %s: the mount is empty", ErrNothingToExport, client.displayPath(""))
 	}
 	if err := ValidateSecretPath(path); err != nil {
 		return err
@@ -58,7 +62,7 @@ func (client *Client) exportSecret(doc *exportfile.Document, path string) error 
 	data, skip, err := client.ReadSecret(path)
 	switch {
 	case errors.Is(err, ErrSecretNotFound):
-		return fmt.Errorf("nothing to export at %s: it is neither a folder nor a secret", client.displayPath(path))
+		return fmt.Errorf("%w at %s: it is neither a folder nor a secret", ErrNothingToExport, client.displayPath(path))
 	case err != nil:
 		return ReadErrors{{Path: client.displayPath(path), Err: err}}
 	case skip != "":
@@ -124,7 +128,7 @@ type ReadErrors []ReadError
 
 func (e ReadErrors) Error() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d path(s) could not be read, nothing was exported:", len(e))
+	fmt.Fprintf(&b, "%d path(s) could not be read:", len(e))
 	for _, r := range e {
 		fmt.Fprintf(&b, "\n  %s: %s", r.Path, describeError(r.Err))
 	}

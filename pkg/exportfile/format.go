@@ -4,6 +4,7 @@
 // the mount, plus the secrets that were left out:
 //
 //	medusa_export: 2
+//	root: app
 //	secrets:
 //	  - path: app/db
 //	    data:
@@ -45,6 +46,11 @@ var ErrNotVersioned = errors.New("not a versioned Medusa export")
 
 // Document is the content of an export file.
 type Document struct {
+	// Root is the path below the mount that was exported: a folder, a
+	// single secret, or "" for the whole mount. HasRoot is false when a
+	// file does not say, so the extent of the export is unknown.
+	Root    string
+	HasRoot bool
 	Secrets []Secret
 	// Skipped lists secrets that exist but were not exported, such as
 	// secrets whose latest version is deleted.
@@ -112,7 +118,7 @@ func Unmarshal(data []byte) (*Document, error) {
 func fromTree(top map[string]interface{}) (*Document, error) {
 	for k := range top {
 		switch k {
-		case versionKey, "secrets", "skipped":
+		case versionKey, "root", "secrets", "skipped":
 		default:
 			return nil, fmt.Errorf("unknown top-level field %q", k)
 		}
@@ -123,6 +129,13 @@ func fromTree(top map[string]interface{}) (*Document, error) {
 	}
 
 	d := &Document{}
+	if raw, present := top["root"]; present {
+		root, ok := raw.(string)
+		if !ok {
+			return nil, errors.New(`"root" must be a string`)
+		}
+		d.Root, d.HasRoot = strings.Trim(root, "/"), true
+	}
 	secrets, ok := top["secrets"].([]interface{})
 	if !ok {
 		return nil, errors.New(`"secrets" must be a list`)
@@ -226,9 +239,10 @@ func marshalJSON(d *Document) ([]byte, error) {
 	}
 	out := struct {
 		Version int       `json:"medusa_export"`
+		Root    string    `json:"root"`
 		Secrets []secret  `json:"secrets"`
 		Skipped []skipped `json:"skipped,omitempty"`
-	}{Version: Version, Secrets: []secret{}}
+	}{Version: Version, Root: d.Root, Secrets: []secret{}}
 	for _, s := range d.Secrets {
 		data := s.Data
 		if data == nil {

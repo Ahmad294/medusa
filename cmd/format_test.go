@@ -94,7 +94,7 @@ func TestExportWritesVersionedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "{\n  \"medusa_export\": 2,\n  \"secrets\": [\n    {\n      \"path\": \"app/db\",\n      \"data\": {\n        \"user\": \"u\"\n      }\n    }\n  ]\n}\n"
+	want := "{\n  \"medusa_export\": 2,\n  \"root\": \"app\",\n  \"secrets\": [\n    {\n      \"path\": \"app/db\",\n      \"data\": {\n        \"user\": \"u\"\n      }\n    }\n  ]\n}\n"
 	if !bytes.Equal(data, []byte(want)) {
 		t.Fatalf("got:\n%s", data)
 	}

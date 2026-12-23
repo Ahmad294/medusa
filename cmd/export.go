@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/jonasvinther/medusa/pkg/exportfile"
@@ -48,6 +49,10 @@ var exportCmd = &cobra.Command{
 		}
 
 		doc, err := client.Export(path)
+		var readErrs vaultengine.ReadErrors
+		if errors.As(err, &readErrs) {
+			return fmt.Errorf("nothing was exported: %w", err)
+		}
 		if err != nil {
 			return err
 		}

@@ -41,6 +41,7 @@ Example:
 ```
 ./medusa export secret/A --format="yaml"
 medusa_export: 2
+root: A
 secrets:
   - path: A/B/C/D
     data:
@@ -67,6 +68,7 @@ If you want to get the output in a Json format, simply add `--format="json"` lik
 ./medusa export secret/A/F --format="json"
 {
   "medusa_export": 2,
+  "root": "A/F",
   "secrets": [
     {
       "path": "A/F/G",
@@ -79,3 +81,13 @@ If you want to get the output in a Json format, simply add `--format="json"` lik
 ```
 
 Every secret is listed with its full path below the mount, so importing the file at the mount recreates the same paths. See [Export file format](../README.md#export-file-format).
+
+## Verifying a migration
+After importing, check the target with the same path and file:
+
+```
+./medusa verify secret export.yaml
+5 secret(s) checked: 5 matched, 0 missing, 0 different, 0 extra
+```
+
+See [Verifying secrets](../README.md#verifying-secrets).
