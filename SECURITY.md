@@ -14,8 +14,10 @@ Medusa copies secrets between Vault (or OpenBao) instances and files. It protect
 | Vault token | Disclosure through the process list, shell history, logs or other local users | `VAULT_TOKEN`, `--token-file` or Kubernetes login; warning on `--token`; permission warnings for token and config files; Kubernetes login tokens revoked on exit |
 | Vault token and secrets in transit | Interception or server impersonation | TLS verified by default, private CA via `--ca-cert`, TLS 1.2 minimum, plaintext HTTP refused for remote servers, warnings when verification is disabled |
 | Exported secrets on disk | Reading by other local users | Output files created `0600` through an atomic temp-file rename that does not follow symlinks |
-| Exported secrets in transit or backup | Disclosure, modification, forgery | AES-256-GCM + RSA-OAEP-SHA256 encryption, RSA-PSS-SHA256 signature verified before decryption, authenticated header, 3072-bit minimum keys |
-| Target Vault | Crafted import file writing outside the target path, or injecting request fields | `.`/`..`/empty path segments rejected before any write; nested JSON parsed, never concatenated into requests |
+| Exported secrets in transit or backup | Disclosure, modification, forgery, replay of an outdated export | AES-256-GCM + RSA-OAEP-SHA256 encryption, RSA-PSS-SHA256 signature verified before decryption, authenticated header with signed creation time and source, `--max-age`, 3072-bit minimum keys |
+| Target Vault | Crafted import file writing outside the target path, or injecting request fields | `.`/`..`/empty path segments rejected before any write; nested JSON parsed, never concatenated into requests; strict export file reader that refuses unknown fields and duplicates |
+| Secrets already on the target | Silent replacement by an import | Every path checked before any write; by default nothing is written if a secret exists; `--if-exists` to skip or overwrite; KV v2 create-only writes use check-and-set; `--dry-run` |
+| Completeness of a migration | Secrets, values or metadata lost or changed without notice | Unreadable paths listed and nothing exported; deleted secrets listed as skipped; exact values and KV v2 metadata; `verify` compares a server with the export file and prints paths and key names only |
 | Terminal and logs | Secret values in error messages | Secret data never logged; parse errors redacted; `--display-keys-only` masks every value |
 | Release artifacts | Tampered binaries or images | Pinned toolchain and actions, checksums, keyless cosign signatures, SBOMs, build provenance attestations |
 
@@ -27,10 +29,13 @@ Medusa copies secrets between Vault (or OpenBao) instances and files. It protect
 ### Known limitations
 - Plaintext output to stdout is by design. Redirect it carefully or use `--output` / `--encrypt`.
 - Go cannot reliably wipe secrets from memory; they live in the process until it exits.
-- Some error paths still exit the process directly (`log.Fatal`). On those paths a Kubernetes login token is not revoked and remains valid until its TTL expires. Use short token TTLs on the Vault role.
 - On Windows, file permission bits are not enforced. Protect output directories with ACLs.
 - Files written by upstream Medusa (format version 1) are unsigned. They are only accepted with `--allow-legacy-unsigned`.
 - `delete` permanently removes all versions and metadata of kv2 secrets.
+- `--max-age` is off by default, so an outdated signed export is accepted unless it is set.
+- Only the current version of each secret and its KV v2 metadata are migrated, not older versions.
+- KV v1 has no check-and-set: a secret created on a KV v1 target between import's check and its write is overwritten.
+- If Medusa is killed, a Kubernetes login token is not revoked and remains valid until its TTL expires. Use short token TTLs on the Vault role.
 - Batch tokens cannot be revoked. If the Kubernetes auth role issues batch tokens, the token Medusa obtains stays valid until its TTL expires, even after the job ends. Set `token_type=service` on the role.
 
 ## Verifying a release

@@ -403,6 +403,8 @@ Encrypted files (format version 2) use only FIPS 140-3 approved algorithms:
 - The AES key is encrypted for the recipient with **RSA-OAEP (SHA-256)**. Only the holder of the recipient's private key can decrypt the file.
 - The file is signed with the sender's key using **RSA-PSS (SHA-256)**. The importer verifies the signature with `--verify-key` before decrypting, so a file that was modified, or created by anyone else, is rejected.
 - All header fields are authenticated, and key fingerprints in the header give clear errors when the wrong key is used.
+- The signed header records when the file was created and where the data came from (the Vault address and path, or the file name for `medusa encrypt`). `decrypt`, `import --decrypt` and `verify --decrypt` print both after verifying the signature.
+- `--max-age` refuses files created longer ago than the given duration, for example `--max-age 24h`. An old export is still validly signed, so without this limit someone who can supply files could replay an outdated one and roll secrets back. The limit is off by default; set it in automated imports. A creation time in the future only prints a warning, as clocks can differ.
 
 Files written by upstream Medusa (unsigned, version 1) can still be decrypted with `--allow-legacy-unsigned`, which prints a warning.
 
