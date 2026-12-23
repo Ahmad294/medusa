@@ -30,6 +30,10 @@ func folderPathClient(t *testing.T, parentStatus, readStatus int) *Client {
 			} else {
 				w.Write([]byte(deniedBody))
 			}
+		case !list && r.URL.Path == "/v1/secret/metadata/app":
+			w.Write([]byte(`{"data":{"current_version":1,"max_versions":0,"cas_required":false,"delete_version_after":"0s","custom_metadata":{"owner":"dummy-team"}}}`))
+		case !list && strings.HasPrefix(r.URL.Path, "/v1/secret/metadata/"):
+			w.Write([]byte(`{"data":{"current_version":1,"max_versions":0,"cas_required":false,"delete_version_after":"0s","custom_metadata":null}}`))
 		case r.URL.Path == "/v1/secret/data/app/x":
 			w.Write([]byte(`{"data":{"data":{"c":"dummy-child"},"metadata":{"deletion_time":"","destroyed":false}}}`))
 		case r.URL.Path == "/v1/secret/data/app":
@@ -49,6 +53,8 @@ func folderPathClient(t *testing.T, parentStatus, readStatus int) *Client {
 	})
 }
 
+// exportPaths returns the exported paths (a secret with metadata is marked
+// with "+md") and the warnings.
 func exportPaths(t *testing.T, client *Client) ([]string, string) {
 	t.Helper()
 	var warnings bytes.Buffer
@@ -59,6 +65,9 @@ func exportPaths(t *testing.T, client *Client) ([]string, string) {
 	}
 	var paths []string
 	for _, s := range doc.Secrets {
+		if s.Metadata != nil {
+			s.Path += "+md"
+		}
 		paths = append(paths, s.Path)
 	}
 	return paths, warnings.String()
@@ -66,7 +75,7 @@ func exportPaths(t *testing.T, client *Client) ([]string, string) {
 
 func TestExportKeepsSecretAtFolderPath(t *testing.T) {
 	paths, warnings := exportPaths(t, folderPathClient(t, http.StatusOK, http.StatusOK))
-	if strings.Join(paths, ",") != "app,app/x" || warnings != "" {
+	if strings.Join(paths, ",") != "app+md,app/x" || warnings != "" {
 		t.Fatalf("got %q, warnings %q", paths, warnings)
 	}
 }
@@ -74,7 +83,7 @@ func TestExportKeepsSecretAtFolderPath(t *testing.T) {
 func TestExportSecretAtFolderPathWithoutParentListing(t *testing.T) {
 	t.Run("readable", func(t *testing.T) {
 		paths, warnings := exportPaths(t, folderPathClient(t, http.StatusForbidden, http.StatusOK))
-		if strings.Join(paths, ",") != "app,app/x" || warnings != "" {
+		if strings.Join(paths, ",") != "app+md,app/x" || warnings != "" {
 			t.Fatalf("got %q, warnings %q", paths, warnings)
 		}
 	})
@@ -99,6 +108,8 @@ func TestExportKeepsEmptySecret(t *testing.T) {
 		switch {
 		case r.URL.Query().Get("list") == "true" && r.URL.Path == "/v1/secret/metadata/app":
 			w.Write([]byte(`{"data":{"keys":["empty"]}}`))
+		case r.URL.Path == "/v1/secret/metadata/app/empty":
+			w.Write([]byte(`{"data":{"current_version":1,"max_versions":0,"cas_required":false,"delete_version_after":"0s","custom_metadata":null}}`))
 		case r.URL.Path == "/v1/secret/data/app/empty":
 			w.Write([]byte(`{"data":{"data":{},"metadata":{"deletion_time":"","destroyed":false}}}`))
 		default:

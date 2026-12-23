@@ -149,12 +149,18 @@ func (client *Client) overwriteWithCAS(path, finalPath string, data map[string]i
 // line, so a list of failed paths stays readable.
 type WriteError struct {
 	Path string
-	Err  error
+	// Metadata is true when the secret's metadata, not its value, could
+	// not be written.
+	Metadata bool
+	Err      error
 	// Hint, if set, follows the cause in the message.
 	Hint string
 }
 
 func (e *WriteError) Error() string {
+	if e.Metadata {
+		return fmt.Sprintf("unable to write the metadata of secret path [%s]: %s", e.Path, describeError(e.Err))
+	}
 	msg := fmt.Sprintf("unable to write secret path [%s]: %s", e.Path, describeError(e.Err))
 	if e.Hint != "" {
 		msg += " (" + e.Hint + ")"
