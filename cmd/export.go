@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
@@ -14,7 +15,7 @@ func init() {
 	exportCmd.PersistentFlags().StringP("output", "o", "", "Write to file instead of stdout")
 	exportCmd.PersistentFlags().BoolP("encrypt", "e", false, "Encrypt the exported Vault data")
 	addEncryptFlags(exportCmd)
-	exportCmd.PersistentFlags().StringP("engine-type", "m", "kv2", "Specify the secret engine type [kv1|kv2]")
+	addEngineTypeFlag(exportCmd)
 	exportCmd.PersistentFlags().BoolP("display-keys-only", "", false, "Display only keys of secrets but not their values")
 }
 
@@ -25,7 +26,6 @@ var exportCmd = &cobra.Command{
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
-		engineType, _ := cmd.Flags().GetString("engine-type")
 		doEncrypt, _ := cmd.Flags().GetBool("encrypt")
 		exportFormat, _ := cmd.Flags().GetString("format")
 		output, _ := cmd.Flags().GetString("output")
@@ -37,15 +37,16 @@ var exportCmd = &cobra.Command{
 		}
 		defer closeVaultClient(cmd, client)
 
-		engine, path, err := client.MountpathSplitPrefix(path)
+		engine, path, err := useMount(cmd, client, path)
 		if err != nil {
 			return err
 		}
 
-		client.UseEngine(engine)
-		client.SetEngineType(engineType)
-
 		exportData, err := client.FolderExport(path)
+		if errors.Is(err, vaultengine.ErrNoKeys) {
+			// Not a folder: export it as a single secret, if it is one.
+			exportData, err = client.SecretExport(path)
+		}
 		if err != nil {
 			return err
 		}
