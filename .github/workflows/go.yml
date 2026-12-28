@@ -135,5 +135,8 @@ jobs:
       with:
         go-version-file: go.mod
 
+    - name: Vet the migration test
+      run: go vet -tags migration ./test/migration
+
     - name: Run migration test
       run: bash test/migration/run.sh

@@ -24,8 +24,24 @@ nothing. The test enables `kv1` (v1) and `team/kv` (v2) mounts on both sides
 if they are missing, and writes only below a random `medusa-mig-<id>/`
 prefix. Never point it at production servers.
 
+Optional settings for servers you already run:
+
+- `MIG_SRC_CACERT` and `MIG_DST_CACERT`: a CA certificate file for a server
+  whose TLS certificate comes from a private CA. The test passes it to
+  every Medusa run against that server with `--ca-cert`, and uses it for
+  its own checks.
+- `MIG_ALLOW_INSECURE_HTTP=1`: passes `--allow-insecure-http` to every
+  Medusa run, for plain-HTTP servers that are not on loopback. Use it only
+  on a trusted network: the token is sent unencrypted.
+
 `MIG_PREFIX`, `MIG_SRC_PORT`, `MIG_DST_PORT`, `VAULT_IMAGE` and
-`OPENBAO_IMAGE` change the container names, ports and images.
+`OPENBAO_IMAGE` change the container names, ports and images. The default
+images are pinned by digest.
+
+Secrets are compared key by key, so each wrong key is its own problem. Every
+Medusa run is also checked for printing a secret value: exports go to a
+file, so any seeded value (4 or more characters) on stdout or stderr fails
+the case, whatever its known bugs.
 
 The test only builds with `-tags migration`, so `go test ./...` does not run
 it. CI runs it in the "Migration" job of `.github/workflows/go.yml`.

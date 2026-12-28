@@ -27,9 +27,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +42,9 @@ import (
 type env struct {
 	bin      string
 	src, dst server
+	// insecureHTTP passes --allow-insecure-http to every medusa run, for
+	// plain-HTTP servers that are not on loopback.
+	insecureHTTP bool
 }
 
 type server struct {
@@ -47,6 +52,9 @@ type server struct {
 	addr   string
 	token  string
 	client *api.Client
+	// caCert is the CA certificate file that verifies the server's TLS
+	// certificate, or "" for the system roots.
+	caCert string
 }
 
 // knownBug marks a case that main does not pass yet.
@@ -120,7 +128,7 @@ func TestMigration(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				status = "FAIL"
 				c.seed(t, e, &c, root)
-				err := c.run(t, e, &c, root, format)
+				err := withLeaks(t, c.run(t, e, &c, root, format))
 				bug := c.bugFor(format)
 				switch {
 				case bug == nil && err != nil:
@@ -203,13 +211,13 @@ func cases() []testCase {
 			name: "big-int-kv1", mount: "kv1", kv: 1,
 			seed: seedSecrets(map[string]string{"s": `{"big":12345678901234567890,"above_2_53":9007199254740993}`}),
 			run:  roundTrip([]string{"-m", "kv1"}, []string{"-m", "kv1"}),
-			bug:  &knownBug{finding: 5, fixedBy: "PR 4", symptoms: []string{"different value at s:"}, formats: []string{"yaml"}},
+			bug:  &knownBug{finding: 5, fixedBy: "PR 4", symptoms: []string{"different value at s key big:"}, formats: []string{"yaml"}},
 		},
 		{
 			name: "null", mount: "secret", kv: 2,
 			seed: seedSecrets(map[string]string{"s": `{"n":null,"k":"v"}`}),
 			run:  roundTrip(nil, nil),
-			bug:  &knownBug{finding: 6, fixedBy: "PR 4", symptoms: []string{"different value at s:"}},
+			bug:  &knownBug{finding: 6, fixedBy: "PR 4", symptoms: []string{"different value at s key n:"}},
 		},
 		{
 			name: "empty-secret", mount: "secret", kv: 2,
@@ -230,13 +238,13 @@ func cases() []testCase {
 			name: "json-object-invalid", mount: "secret", kv: 2,
 			seed: seedSecrets(map[string]string{"s": `{"json-object":"not json","other":"x"}`}),
 			run:  roundTrip(nil, nil),
-			bug:  &knownBug{finding: 7, fixedBy: "PR 4", symptoms: []string{"import failed"}},
+			bug:  &knownBug{finding: 7, fixedBy: "PR 4", symptoms: []string{"the json-object value is not a valid JSON object"}},
 		},
 		{
 			name: "json-object-valid", mount: "secret", kv: 2,
 			seed: seedSecrets(map[string]string{"s": `{"json-object":"{\"a\":1}","other":"x"}`}),
 			run:  roundTrip(nil, nil),
-			bug:  &knownBug{finding: 7, fixedBy: "PR 4", symptoms: []string{"different value at s:"}},
+			bug:  &knownBug{finding: 7, fixedBy: "PR 4", symptoms: []string{"missing key at s: json-object", "missing key at s: other", "extra key at s: a"}},
 		},
 		{
 			name: "soft-deleted", mount: "secret", kv: 2,
@@ -263,13 +271,13 @@ func cases() []testCase {
 			seed: seedSecrets(map[string]string{"app/cfg": `{"pw":"kv1-value"}`}),
 			// No -m on export.
 			run: roundTrip(nil, []string{"-m", "kv1"}),
-			bug: &knownBug{finding: 1, fixedBy: "PR 3", symptoms: []string{"export failed"}},
+			bug: &knownBug{finding: 1, fixedBy: "PR 3", symptoms: []string{"no keys found using path [kv1/metadata/"}},
 		},
 		{
 			name: "single-secret", mount: "secret", kv: 2, formats: []string{"yaml"},
 			seed: seedSecrets(map[string]string{"only": `{"k":"single-value"}`}),
 			run:  singleSecret,
-			bug:  &knownBug{finding: 10, fixedBy: "PR 3", symptoms: []string{"export failed"}},
+			bug:  &knownBug{finding: 10, fixedBy: "PR 3", symptoms: []string{"no keys found using path [secret/metadata/"}},
 		},
 		{
 			name: "unreadable", mount: "secret", kv: 2, formats: []string{"yaml"},
@@ -287,14 +295,17 @@ func cases() []testCase {
 			name: "existing-target", mount: "secret", kv: 2,
 			seed: seedSecrets(map[string]string{"s": `{"v":"from-source"}`, "new": `{"v":"n"}`}),
 			run:  existingTarget,
-			bug:  &knownBug{finding: 11, fixedBy: "PR 6", symptoms: []string{"exited 0", "was overwritten", "other secrets were written"}},
+			bug:  &knownBug{finding: 11, fixedBy: "PR 6", symptoms: []string{"exited 0", "was overwritten", "other secrets were written", "clash not named"}},
 		},
 		{
 			name: "kv2-metadata", mount: "secret", kv: 2,
 			seed: func(t *testing.T, e *env, c *testCase, root string) {
-				seedSecrets(map[string]string{"s": `{"v":"1"}`})(t, e, c, root)
+				// The data is written before the metadata: once cas_required
+				// is set, writes without check-and-set are refused.
+				seedSecrets(map[string]string{"s": `{"v":"1"}`, "s2": `{"v":"2"}`})(t, e, c, root)
 				meta := `{"custom_metadata":{"owner":"payments"},"max_versions":5,"cas_required":false,"delete_version_after":"720h0m0s"}`
 				writeRaw(t, &e.src, "secret/metadata/"+root+"/s", meta)
+				writeRaw(t, &e.src, "secret/metadata/"+root+"/s2", `{"cas_required":true,"max_versions":3}`)
 			},
 			run: metadataCopied,
 			bug: &knownBug{finding: 8, fixedBy: "PR 7", symptoms: []string{"metadata differs"}},
@@ -335,6 +346,88 @@ func onlySymptoms(err error, symptoms []string) bool {
 		}
 	}
 	return true
+}
+
+// --------------------------------------------------------------- leaks
+
+// leaks remembers the string values each case writes as secret data, and
+// which medusa runs of that case printed one. Every export goes to a file
+// with --output, so a value on stdout or stderr is always a leak. Cases run
+// one at a time; the mutex only guards against a future t.Parallel.
+var leaks = struct {
+	sync.Mutex
+	values  map[string][]string // test name -> secret values
+	printed map[string][]string // test name -> problems
+}{values: map[string][]string{}, printed: map[string][]string{}}
+
+// minLeakLen skips short values such as "v" or "1", which appear in any
+// output by chance.
+const minLeakLen = 4
+
+// runPrefix matches the random per-run path prefix, which is removed from
+// output before it is searched, so a path never matches a value by chance.
+var runPrefix = regexp.MustCompile(`medusa-mig-[0-9a-f]+`)
+
+// rememberSecret records the string values of a secret written for t.
+func rememberSecret(t *testing.T, data string) {
+	var walk func(v interface{})
+	var found []string
+	walk = func(v interface{}) {
+		switch v := v.(type) {
+		case string:
+			if len(v) >= minLeakLen {
+				found = append(found, v)
+			}
+		case map[string]interface{}:
+			for _, x := range v {
+				walk(x)
+			}
+		case []interface{}:
+			for _, x := range v {
+				walk(x)
+			}
+		}
+	}
+	walk(mustJSON(t, data))
+	leaks.Lock()
+	defer leaks.Unlock()
+	leaks.values[t.Name()] = append(leaks.values[t.Name()], found...)
+}
+
+// checkLeaks records a problem when the output of a medusa run of t
+// contains one of t's secret values. The value itself is never printed.
+func checkLeaks(t *testing.T, subcommand, out string) {
+	out = runPrefix.ReplaceAllString(out, "")
+	leaks.Lock()
+	defer leaks.Unlock()
+	for _, v := range leaks.values[t.Name()] {
+		if strings.Contains(out, v) {
+			p := "secret value printed by medusa " + subcommand
+			for _, seen := range leaks.printed[t.Name()] {
+				if seen == p {
+					return
+				}
+			}
+			leaks.printed[t.Name()] = append(leaks.printed[t.Name()], p)
+			return
+		}
+	}
+}
+
+// withLeaks adds the leaks found during t to err. They are never a known
+// bug's symptom, so a case that prints a secret always fails.
+func withLeaks(t *testing.T, err error) error {
+	leaks.Lock()
+	printed := leaks.printed[t.Name()]
+	leaks.Unlock()
+	if len(printed) == 0 {
+		return err
+	}
+	var ps problems
+	if err != nil && !errors.As(err, &ps) {
+		ps = problems{err.Error()}
+	}
+	return append(append(problems{}, ps...), printed...)
 }
 
 // ---------------------------------------------------------------- runners
@@ -425,10 +518,21 @@ path "secret/data/%[1]s/no2" { capabilities = ["deny"] }
 	if err := e.src.client.Sys().PutPolicy(policy, rules); err != nil {
 		t.Fatalf("put policy: %v", err)
 	}
+	t.Cleanup(func() {
+		if err := e.src.client.Sys().DeletePolicy(policy); err != nil {
+			t.Logf("delete policy %s: %v", policy, err)
+		}
+	})
 	tok, err := e.src.client.Auth().Token().Create(&api.TokenCreateRequest{Policies: []string{policy}, TTL: "10m"})
 	if err != nil {
 		t.Fatalf("create token: %v", err)
 	}
+	t.Cleanup(func() {
+		// The token is not printed: the error would only name the call.
+		if err := e.src.client.Auth().Token().RevokeOrphan(tok.Auth.ClientToken); err != nil {
+			t.Log("revoke the restricted token failed")
+		}
+	})
 	restricted := e.src
 	restricted.token = tok.Auth.ClientToken
 
@@ -489,6 +593,17 @@ func existingTarget(t *testing.T, e *env, c *testCase, root, format string) erro
 	if _, ok := readKV(t, &e.dst, c.mount, c.kv, root+"/new"); ok {
 		ps = append(ps, "other secrets were written although the import was refused")
 	}
+	// The refusal must name the clashing path. Lines reporting a successful
+	// write name it too, so they do not count.
+	var named bool
+	for _, line := range strings.Split(res.stdout+res.stderr, "\n") {
+		if strings.Contains(line, root+"/s") && !strings.Contains(line, "successfully written") {
+			named = true
+		}
+	}
+	if !named {
+		ps = append(ps, "clash not named: "+root+"/s")
+	}
 	return ps.err()
 }
 
@@ -496,12 +611,15 @@ func metadataCopied(t *testing.T, e *env, c *testCase, root, format string) erro
 	if err := roundTrip(nil, nil)(t, e, c, root, format); err != nil {
 		return err
 	}
-	want := readMetadata(t, &e.src, c.mount, root+"/s")
-	got := readMetadata(t, &e.dst, c.mount, root+"/s")
-	if !reflect.DeepEqual(want, got) {
-		return fmt.Errorf("metadata differs: source %v, target %v", want, got)
+	var ps problems
+	for _, p := range []string{"s", "s2"} {
+		want := readMetadata(t, &e.src, c.mount, root+"/"+p)
+		got := readMetadata(t, &e.dst, c.mount, root+"/"+p)
+		if !reflect.DeepEqual(want, got) {
+			ps = append(ps, fmt.Sprintf("metadata differs at %s: source %v, target %v", p, want, got))
+		}
 	}
-	return nil
+	return ps.err()
 }
 
 // --------------------------------------------------------------- medusa
@@ -528,6 +646,16 @@ func medusa(t *testing.T, e *env, s *server, args ...string) output {
 	if runtime.GOOS == "windows" {
 		envv = append(envv, "SYSTEMROOT="+os.Getenv("SYSTEMROOT"))
 	}
+	subcommand := ""
+	if len(args) > 0 {
+		subcommand = args[0]
+	}
+	if s.caCert != "" {
+		args = append(args, "--ca-cert", s.caCert)
+	}
+	if e.insecureHTTP {
+		args = append(args, "--allow-insecure-http")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, e.bin, args...) // #nosec G204 -- test binary chosen by the test runner
@@ -544,6 +672,7 @@ func medusa(t *testing.T, e *env, s *server, args ...string) output {
 	default:
 		t.Fatalf("running medusa: %v", err)
 	}
+	checkLeaks(t, subcommand, res.stdout+res.stderr)
 	return res
 }
 
@@ -594,7 +723,7 @@ func compareTrees(t *testing.T, e *env, c *testCase, root string) error {
 		case !ok:
 			ps = append(ps, "missing in target: "+p)
 		case !reflect.DeepEqual(want[p], g):
-			ps = append(ps, fmt.Sprintf("different value at %s: source %s, target %s", p, toJSON(want[p]), toJSON(g)))
+			ps = append(ps, diffSecret(p, want[p], g)...)
 		}
 	}
 	for _, p := range sortedKeys(got) {
@@ -609,6 +738,28 @@ func compareTrees(t *testing.T, e *env, c *testCase, root string) error {
 		}
 	}
 	return ps.err()
+}
+
+// diffSecret reports every differing key on its own, so a known bug's
+// symptoms name exactly the keys it affects and any other broken key is a
+// separate problem that fails the test.
+func diffSecret(p string, want, got map[string]interface{}) problems {
+	var ps problems
+	for _, k := range sortedKeys(want) {
+		g, ok := got[k]
+		switch {
+		case !ok:
+			ps = append(ps, fmt.Sprintf("missing key at %s: %s", p, k))
+		case !reflect.DeepEqual(want[k], g):
+			ps = append(ps, fmt.Sprintf("different value at %s key %s: source %s, target %s", p, k, toJSON(want[k]), toJSON(g)))
+		}
+	}
+	for _, k := range sortedKeys(got) {
+		if _, ok := want[k]; !ok {
+			ps = append(ps, fmt.Sprintf("extra key at %s: %s", p, k))
+		}
+	}
+	return ps
 }
 
 // readTree returns every readable secret below root, keyed by its path
@@ -704,8 +855,10 @@ func loadEnv(t *testing.T) *env {
 	}
 	e := &env{
 		bin: get("MEDUSA_BIN"),
-		src: server{name: "source", addr: get("MIG_SRC_ADDR"), token: get("MIG_SRC_TOKEN")},
-		dst: server{name: "target", addr: get("MIG_DST_ADDR"), token: get("MIG_DST_TOKEN")},
+		src: server{name: "source", addr: get("MIG_SRC_ADDR"), token: get("MIG_SRC_TOKEN"), caCert: os.Getenv("MIG_SRC_CACERT")},
+		dst: server{name: "target", addr: get("MIG_DST_ADDR"), token: get("MIG_DST_TOKEN"), caCert: os.Getenv("MIG_DST_CACERT")},
+		// Optional, like the CA certificates.
+		insecureHTTP: os.Getenv("MIG_ALLOW_INSECURE_HTTP") == "1",
 	}
 	bin, err := filepath.Abs(e.bin)
 	if err != nil {
@@ -715,6 +868,16 @@ func loadEnv(t *testing.T) *env {
 	for _, s := range []*server{&e.src, &e.dst} {
 		cfg := api.DefaultConfig()
 		cfg.Address = s.addr
+		if s.caCert != "" {
+			ca, err := filepath.Abs(s.caCert)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.caCert = ca
+			if err := cfg.ConfigureTLS(&api.TLSConfig{CACert: ca}); err != nil {
+				t.Fatalf("CA certificate for %s: %v", s.name, err)
+			}
+		}
 		c, err := api.NewClient(cfg)
 		if err != nil {
 			t.Fatalf("client for %s: %v", s.name, err)
@@ -759,8 +922,11 @@ func seedSecrets(secrets map[string]string) func(*testing.T, *env, *testCase, st
 	}
 }
 
+// writeKV writes a secret and remembers its values, so that any medusa run
+// of the case that prints one fails (see checkLeaks).
 func writeKV(t *testing.T, s *server, mount string, kv int, path, data string) {
 	t.Helper()
+	rememberSecret(t, data)
 	if kv == 2 {
 		writeRaw(t, s, mount+"/data/"+path, `{"data":`+data+`}`)
 		return
