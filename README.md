@@ -173,7 +173,8 @@ Use --if-exists=skip to keep them and import the others, or --if-exists=overwrit
 - `--if-exists=skip` leaves the existing secrets as they are and writes the others.
 - `--if-exists=overwrite` replaces them with the values from the file.
 - A KV v2 secret whose latest version is deleted still exists: writing it would add a version on top of its history, so it counts as existing.
-- On KV v2, writes that must not replace anything use check-and-set, so the server also refuses to replace a secret that someone creates between the check and the write. KV v1 has no such guard.
+- On KV v2, writes that must not replace anything use check-and-set, so the server also refuses to replace a secret that someone creates between the check and the write. KV v1 has no such guard. In fail mode, a secret that someone else creates between the check and the write is not replaced: that one secret fails, the others are still written, and the import exits non-zero and names it.
+- `--if-exists=overwrite` also works on targets that require check-and-set (`cas_required`); it then needs `read` on `<mount>/metadata` to find each secret's current version.
 
 `--dry-run` shows what the import would do, with any `--if-exists` mode, and writes nothing:
 

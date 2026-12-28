@@ -105,6 +105,8 @@ func TestMigration(t *testing.T) {
 	for _, s := range []*server{&e.src, &e.dst} {
 		enableMount(t, s, "kv1", 1)
 		enableMount(t, s, "team/kv", 2)
+		// A dedicated mount for the case that sets cas_required on it.
+		enableMount(t, s, "casreq", 2)
 	}
 
 	// A fresh prefix per run, so re-running against the same servers never
@@ -339,13 +341,18 @@ func cases() []testCase {
 
 		{
 			name: "existing-target", mount: "secret", kv: 2,
-			seed: seedSecrets(map[string]string{"s": `{"v":"from-source-1"}`, "new": `{"v":"from-source-2"}`, "deleted": `{"v":"from-source-3"}`}),
+			seed: seedSecrets(map[string]string{"s": `{"v":"from-source-1"}`, "new": `{"v":"from-source-2"}`, "deleted": `{"v":"from-source-3"}`, "metaonly": `{"v":"from-source-4"}`}),
 			run:  existingTarget,
 		},
 		{
 			name: "existing-target-kv1", mount: "kv1", kv: 1, formats: []string{"yaml"},
 			seed: seedSecrets(map[string]string{"s": `{"v":"from-source-1"}`, "new": `{"v":"from-source-2"}`}),
 			run:  existingTarget,
+		},
+		{
+			name: "overwrite-cas-required", mount: "casreq", kv: 2,
+			seed: seedSecrets(map[string]string{"s": `{"v":"from-source-1"}`, "new": `{"v":"from-source-2"}`}),
+			run:  overwriteCASRequired,
 		},
 
 		// --- Known bugs on main. Each states the correct behaviour. ---
@@ -849,6 +856,9 @@ func existingTarget(t *testing.T, e *env, c *testCase, root, format string) erro
 			t.Fatalf("soft delete on target: %v", err)
 		}
 		clashes = append([]string{c.mount + "/" + root + "/deleted"}, clashes...)
+		// A path with metadata but no version has no value to keep: it
+		// is not a clash, and every mode writes it.
+		seedMetadataOnly(t, e, c, root+"/metaonly")
 	}
 	file, err := export(t, e, c.mount+"/"+root, format)
 	if err != nil {
@@ -903,6 +913,14 @@ func existingTarget(t *testing.T, e *env, c *testCase, root, format string) erro
 	}
 	noValues("skip", res)
 	unchanged("skip")
+	if c.kv == 2 {
+		ps = append(ps, metadataOnlyWritten(t, e, c, root+"/metaonly", "skip")...)
+		// Back to metadata only, so overwrite must create it too.
+		if _, err := e.dst.client.Logical().Delete(c.mount + "/metadata/" + root + "/metaonly"); err != nil {
+			t.Fatalf("delete metadata on target: %v", err)
+		}
+		seedMetadataOnly(t, e, c, root+"/metaonly")
+	}
 	if d, _ := readKV(t, &e.dst, c.mount, c.kv, root+"/new"); !reflect.DeepEqual(d, mustJSON(t, `{"v":"from-source-2"}`)) {
 		ps = append(ps, "import with skip did not write the new secret")
 	}
@@ -921,6 +939,7 @@ func existingTarget(t *testing.T, e *env, c *testCase, root, format string) erro
 		if d, _ := readKV(t, &e.dst, c.mount, c.kv, root+"/deleted"); !reflect.DeepEqual(d, mustJSON(t, `{"v":"from-source-3"}`)) {
 			ps = append(ps, "import with overwrite did not replace the deleted secret")
 		}
+		ps = append(ps, metadataOnlyWritten(t, e, c, root+"/metaonly", "overwrite")...)
 
 		// Medusa recognises a refused check-and-set by the server's
 		// message. Both servers must still word it the same way.
@@ -934,6 +953,68 @@ func existingTarget(t *testing.T, e *env, c *testCase, root, format string) erro
 		}
 	}
 	return ps.err()
+}
+
+// targetCustomMetadata is the custom metadata of the metadata-only paths
+// seeded on the target.
+var targetCustomMetadata = map[string]interface{}{"owner": "target-team"}
+
+// seedMetadataOnly creates path on the target through the metadata
+// endpoint only: it has custom metadata and current_version 0.
+func seedMetadataOnly(t *testing.T, e *env, c *testCase, path string) {
+	t.Helper()
+	writeRaw(t, &e.dst, c.mount+"/metadata/"+path, `{"custom_metadata":`+toJSON(targetCustomMetadata)+`}`)
+	if v := readMetadataField(t, &e.dst, c.mount, path, "current_version"); fmt.Sprint(v) != "0" {
+		t.Fatalf("metadata-only seed has current_version %v", v)
+	}
+}
+
+// metadataOnlyWritten checks that an import in mode wrote the source value
+// to a path that had only metadata, and kept its custom metadata.
+func metadataOnlyWritten(t *testing.T, e *env, c *testCase, path, mode string) problems {
+	var ps problems
+	if d, _ := readKV(t, &e.dst, c.mount, c.kv, path); !reflect.DeepEqual(d, mustJSON(t, `{"v":"from-source-4"}`)) {
+		ps = append(ps, "import with "+mode+" did not write the path that had only metadata")
+	}
+	if got := readMetadataField(t, &e.dst, c.mount, path, "custom_metadata"); !reflect.DeepEqual(got, targetCustomMetadata) {
+		ps = append(ps, fmt.Sprintf("import with %s changed the custom metadata of the path that had only metadata: %v", mode, got))
+	}
+	return ps
+}
+
+func readMetadataField(t *testing.T, s *server, mount, path, field string) interface{} {
+	t.Helper()
+	sec, err := s.client.Logical().Read(mount + "/metadata/" + path)
+	if err != nil || sec == nil {
+		t.Fatalf("read metadata %s on %s: %v", path, s.name, err)
+	}
+	return sec.Data[field]
+}
+
+// overwriteCASRequired imports with overwrite into a mount that requires
+// check-and-set, onto an existing secret and a new one.
+func overwriteCASRequired(t *testing.T, e *env, c *testCase, root, format string) error {
+	writeRaw(t, &e.dst, c.mount+"/config", `{"cas_required":true}`)
+	const targetValue = `{"v":"already-in-target"}`
+	rememberSecret(t, targetValue)
+	writeRaw(t, &e.dst, c.mount+"/data/"+root+"/s", `{"data":`+targetValue+`,"options":{"cas":0}}`)
+	file, err := export(t, e, c.mount+"/"+root, format)
+	if err != nil {
+		return err
+	}
+	var ps problems
+	if err := importFile(t, e, c.mount, file, "--if-exists=overwrite"); err != nil {
+		ps = append(ps, err.Error())
+	}
+	for p, want := range map[string]string{"s": `{"v":"from-source-1"}`, "new": `{"v":"from-source-2"}`} {
+		if d, _ := readKV(t, &e.dst, c.mount, c.kv, root+"/"+p); !reflect.DeepEqual(d, mustJSON(t, want)) {
+			ps = append(ps, "overwrite on a mount that requires check-and-set did not write "+p)
+		}
+	}
+	if len(ps) > 0 {
+		return ps.err()
+	}
+	return verifyBothSides(t, e, c, file)
 }
 
 func metadataCopied(t *testing.T, e *env, c *testCase, root, format string) error {

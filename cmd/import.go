@@ -61,7 +61,7 @@ unless overwrite is given.
 		}
 		defer closeVaultClient(cmd, client)
 
-		_, prefix, err := useMount(cmd, client, path)
+		mountPath, prefix, err := useMount(cmd, client, path)
 		if err != nil {
 			return err
 		}
@@ -129,7 +129,11 @@ unless overwrite is given.
 				exists[path] = ok
 			}
 			if len(failed) > 0 {
-				return fmt.Errorf("refusing to import, nothing was written: could not check whether the secrets already exist on the server (use --if-exists=overwrite to import without this check): %w", failed)
+				hint := "use --if-exists=overwrite to import without this check"
+				if dryRun {
+					hint = "a dry run needs read on " + mountPath + "/metadata (KV v1: on the secret paths) to show what would be replaced"
+				}
+				return fmt.Errorf("refusing to import, nothing was written: could not check whether the secrets already exist on the server (%s): %w", hint, failed)
 			}
 		}
 

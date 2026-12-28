@@ -188,3 +188,26 @@ func TestImportInvalidLegacyEntryWritesNothing(t *testing.T) {
 		t.Fatalf("wrote part of a broken file: %+v", w)
 	}
 }
+
+func TestImportDryRunOverwriteCheckDeniedHint(t *testing.T) {
+	out, err, f := runImportFake(t, kv2Mount, "medusa_export: 2\nsecrets:\n  - path: denied\n    data:\n      k: file-value-1\n", "--dry-run", "--if-exists=overwrite")
+	if err == nil {
+		t.Fatalf("dry run succeeded although the check was denied:\n%s", out)
+	}
+	if want := "(a dry run needs read on secret/metadata (KV v1: on the secret paths) to show what would be replaced)"; !strings.Contains(err.Error(), want) {
+		t.Fatalf("error does not contain %q:\n%v", want, err)
+	}
+	if strings.Contains(err.Error(), "use --if-exists=overwrite") {
+		t.Fatalf("the hint tells the user to pass a flag they already passed:\n%v", err)
+	}
+	if w := f.writes(); len(w) != 0 {
+		t.Fatalf("dry run wrote: %+v", w)
+	}
+}
+
+func TestImportCheckDeniedHintWithoutDryRun(t *testing.T) {
+	_, err, _ := runImportFake(t, kv2Mount, "medusa_export: 2\nsecrets:\n  - path: denied\n    data:\n      k: file-value-1\n")
+	if err == nil || !strings.Contains(err.Error(), "(use --if-exists=overwrite to import without this check)") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
