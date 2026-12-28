@@ -129,7 +129,9 @@ func (client *Client) MountpathSplitPrefix(path string) (string, string, error) 
 	}
 	var mountPath string
 	if mountPathRaw, ok := secret.Data["path"]; ok {
-		mountPath = mountPathRaw.(string)
+		if mountPath, ok = mountPathRaw.(string); !ok {
+			return "", "", errors.New("unexpected mount lookup response: path is not a string")
+		}
 	}
 
 	mountPath = strings.TrimSuffix(mountPath, "/")

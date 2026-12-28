@@ -22,7 +22,7 @@ Created by Jonas Vinther & Henrik Høegh.`,
 		// Apply the viper config value to the flag when the flag is not set and viper has a value
 		address, _ := cmd.Flags().GetString("address")
 		if viper.IsSet("VAULT_ADDR") && address == "" {
-			value := viper.Get("VAULT_ADDR").(string)
+			value := viper.GetString("VAULT_ADDR")
 			err := cmd.Flags().Set("address", value)
 			if err != nil {
 				return err
@@ -35,7 +35,7 @@ Created by Jonas Vinther & Henrik Høegh.`,
 
 		role, _ := cmd.Flags().GetString("role")
 		if viper.IsSet("VAULT_ROLE") && role == "" {
-			value := viper.Get("VAULT_ROLE").(string)
+			value := viper.GetString("VAULT_ROLE")
 			err := cmd.Flags().Set("role", value)
 			if err != nil {
 				return err
@@ -62,7 +62,7 @@ Created by Jonas Vinther & Henrik Høegh.`,
 
 		namespace, _ := cmd.Flags().GetString("namespace")
 		if viper.IsSet("VAULT_NAMESPACE") && namespace == "" {
-			value := viper.Get("VAULT_NAMESPACE").(string)
+			value := viper.GetString("VAULT_NAMESPACE")
 			err := cmd.Flags().Set("namespace", value)
 			if err != nil {
 				return err

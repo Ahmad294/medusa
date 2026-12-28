@@ -123,6 +123,12 @@ func (client *Client) displayPath(path string) string {
 	return strings.TrimSuffix(client.engine, "/") + "/" + strings.TrimPrefix(path, "/")
 }
 
+// DisplayPath returns path as shown to users: below the mount, without a
+// leading slash.
+func (client *Client) DisplayPath(path string) string {
+	return client.displayPath(path)
+}
+
 // ReadError is a secret or folder that could not be read.
 type ReadError struct {
 	Path string
@@ -145,6 +151,11 @@ var multiErrorPrefix = regexp.MustCompile(`^\d+ errors? occurred: `)
 
 // describeError shortens a Vault API error to its status code and messages
 // on one line. Vault error responses never contain secret values.
+// DescribeError shortens an error to one line; see describeError.
+func DescribeError(err error) string {
+	return describeError(err)
+}
+
 func describeError(err error) string {
 	var respErr *api.ResponseError
 	if errors.As(err, &respErr) {

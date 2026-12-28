@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
+	"github.com/hashicorp/vault/api"
 	"github.com/jonasvinther/medusa/pkg/importer"
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 
@@ -99,7 +101,15 @@ var importCmd = &cobra.Command{
 		var failed []string
 		for path, value := range targets {
 			if err := client.SecretWrite(path, value); err != nil {
-				failed = append(failed, err.Error())
+				// One line per path, as export lists them: the path and the
+				// server's answer. Other errors, such as an invalid
+				// json-object entry, already name the path.
+				var respErr *api.ResponseError
+				if errors.As(err, &respErr) {
+					failed = append(failed, client.DisplayPath(path)+": "+vaultengine.DescribeError(err))
+				} else {
+					failed = append(failed, vaultengine.DescribeError(err))
+				}
 			}
 		}
 		if len(failed) > 0 {

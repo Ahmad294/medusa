@@ -24,7 +24,7 @@ func (client *Client) SecretRead(path string) (map[string]interface{}, error) {
 	}
 
 	if secret == nil {
-		return nil, errors.New("no secret found")
+		return nil, errors.New("listed but has no readable version (metadata only, or removed during the export)")
 	}
 
 	// kv1
