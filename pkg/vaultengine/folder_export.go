@@ -3,6 +3,8 @@ package vaultengine
 import (
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"regexp"
 	"strings"
 
@@ -35,7 +37,7 @@ func (client *Client) FolderExport(path string) (Folder, error) {
 func (client *Client) SecretExport(path string) (Folder, error) {
 	path = strings.Trim(path, "/")
 	if path == "" {
-		return nil, errors.New("no secret path given")
+		return nil, fmt.Errorf("nothing to export: mount %s/ is empty", strings.TrimSuffix(client.engine, "/"))
 	}
 	if err := ValidateSecretPath(path); err != nil {
 		return nil, err
@@ -93,7 +95,7 @@ func buildFolderStructure(parentFolder *Folder, parts []string, subFolders Folde
 func (client *Client) PathReader(parentFolder *Folder, path string) error {
 	keys, err := client.FolderRead(path)
 	if err != nil {
-		return err
+		return &ListError{Path: client.displayPath(path), Err: err}
 	}
 
 	var failed ReadErrors
@@ -147,6 +149,93 @@ func (client *Client) readFolder(parentFolder *Folder, path string, keys []inter
 	}
 
 	return nil
+}
+
+// AddSecretAtFolderPath adds the secret stored at path itself to export, a
+// folder export of path. In KV a path can be a folder and a secret at the
+// same time (app/db and app/db/child), and listing path finds only what is
+// below it.
+//
+// Whether path is also a secret is checked by listing its parent, never by
+// reading path blindly: a policy such as secret/data/app/* does not cover
+// secret/data/app, and a blind read would break exports that work today. If
+// the parent cannot be listed (HTTP 403), a warning goes to w and the export
+// goes on without the check.
+func (client *Client) AddSecretAtFolderPath(export Folder, path string, w io.Writer) error {
+	path = strings.Trim(path, "/")
+	if path == "" {
+		return nil
+	}
+	parts := strings.Split(path, "/")
+	leaf := parts[len(parts)-1]
+	parent := EnsureFolder(strings.Join(parts[:len(parts)-1], "/"))
+	if parent == "/" {
+		parent = ""
+	}
+
+	keys, err := client.FolderRead(parent)
+	switch {
+	case errors.Is(err, ErrNoKeys):
+		return nil
+	case IsForbidden(err):
+		fmt.Fprintf(w, "WARNING: cannot check whether %s is also a secret: no list permission on %s\n", client.displayPath(path), client.displayPath(parent))
+		return nil
+	case err != nil:
+		return err
+	}
+	isSecret := false
+	for _, key := range keys {
+		if fmt.Sprintf("%v", key) == leaf {
+			isSecret = true
+			break
+		}
+	}
+	if !isSecret {
+		return nil
+	}
+
+	data, err := client.SecretRead(path)
+	if err != nil {
+		return ReadErrors{{Path: client.displayPath(path), Err: err}}
+	}
+	if data == nil {
+		// Latest version deleted or destroyed: nothing to export.
+		return nil
+	}
+
+	node := export
+	for _, part := range parts {
+		next, ok := node[part].(Folder)
+		if !ok {
+			return fmt.Errorf("unable to add secret %s to the export: no folder for it", client.displayPath(path))
+		}
+		node = next
+	}
+	for key := range data {
+		if _, taken := node[key]; taken {
+			return fmt.Errorf("unable to export %s: its key %q has the same name as an entry below %s/", client.displayPath(path), key, client.displayPath(path))
+		}
+	}
+	for key, value := range data {
+		node[key] = value
+	}
+	return nil
+}
+
+// ListError is a folder that could not be listed. Its message is one line.
+type ListError struct {
+	Path string
+	Err  error
+}
+
+func (e *ListError) Error() string { return e.Path + ": " + describeError(e.Err) }
+
+func (e *ListError) Unwrap() error { return e.Err }
+
+// IsForbidden reports whether err is an HTTP 403 answer from the server.
+func IsForbidden(err error) bool {
+	var respErr *api.ResponseError
+	return errors.As(err, &respErr) && respErr.StatusCode == http.StatusForbidden
 }
 
 // displayPath is the path as an operator writes it: mount and secret path,

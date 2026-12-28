@@ -231,6 +231,13 @@ func cases() []testCase {
 			run:  singleSecret,
 		},
 		{
+			// A path can be a secret and a folder at the same time. Exporting
+			// it must keep both.
+			name: "path-is-secret-and-folder", mount: "secret", kv: 2,
+			seed: seedSecrets(map[string]string{"both": `{"k":"v1"}`, "both/child": `{"z":"v2"}`}),
+			run:  pathIsSecretAndFolder,
+		},
+		{
 			name: "engine-type-mismatch", mount: "kv1", kv: 1, formats: []string{"yaml"},
 			seed: seedSecrets(map[string]string{"app/cfg": `{"pw":"kv1-value"}`}),
 			run:  engineTypeMismatch,
@@ -500,6 +507,19 @@ func singleSecret(t *testing.T, e *env, c *testCase, root, format string) error 
 	}
 	if !strings.Contains(out.file, "single-value") {
 		return errors.New("export of a single secret does not contain its value")
+	}
+	if err := importFile(t, e, c.mount, file); err != nil {
+		return err
+	}
+	return compareTrees(t, e, c, root)
+}
+
+// pathIsSecretAndFolder exports root/both, which is a secret and the folder
+// of root/both/child. Both secrets must arrive.
+func pathIsSecretAndFolder(t *testing.T, e *env, c *testCase, root, format string) error {
+	file, err := export(t, e, c.mount+"/"+root+"/both", format)
+	if err != nil {
+		return err
 	}
 	if err := importFile(t, e, c.mount, file); err != nil {
 		return err

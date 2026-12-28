@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 
@@ -26,6 +27,9 @@ var exportCmd = &cobra.Command{
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path := args[0]
+		if strings.Trim(path, "/") == "" {
+			return errors.New("no path given")
+		}
 		doEncrypt, _ := cmd.Flags().GetBool("encrypt")
 		exportFormat, _ := cmd.Flags().GetString("format")
 		output, _ := cmd.Flags().GetString("output")
@@ -43,9 +47,20 @@ var exportCmd = &cobra.Command{
 		}
 
 		exportData, err := client.FolderExport(path)
-		if errors.Is(err, vaultengine.ErrNoKeys) {
+		var listErr *vaultengine.ListError
+		switch {
+		case errors.Is(err, vaultengine.ErrNoKeys):
 			// Not a folder: export it as a single secret, if it is one.
 			exportData, err = client.SecretExport(path)
+		case errors.As(err, &listErr) && vaultengine.IsForbidden(listErr.Err):
+			// A token may read a single secret without being allowed to
+			// list it. If that fails too, the listing error is the answer.
+			if single, singleErr := client.SecretExport(path); singleErr == nil {
+				exportData, err = single, nil
+			}
+		case err == nil:
+			// A path can be a folder and a secret at the same time.
+			err = client.AddSecretAtFolderPath(exportData, path, cmd.ErrOrStderr())
 		}
 		if err != nil {
 			return err
