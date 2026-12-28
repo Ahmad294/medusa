@@ -204,6 +204,13 @@ func cases() []testCase {
 			run:  encryptedRoundTrip,
 		},
 		{
+			// An encrypted file read without --decrypt must be refused, not
+			// imported (or verified) as one legacy secret.
+			name: "encrypted-without-decrypt", mount: "secret", kv: 2, formats: []string{"yaml"},
+			seed: seedSecrets(map[string]string{"app/db": `{"user":"dummy-enc-user","password":"dummy-enc-pass"}`}),
+			run:  encryptedWithoutDecrypt,
+		},
+		{
 			name: "unreadable", mount: "secret", kv: 2, formats: []string{"yaml"},
 			seed: seedSecrets(map[string]string{"ok": `{"k":"v"}`, "no1": `{"k":"v"}`, "no2": `{"k":"v"}`}),
 			run:  unreadable,
@@ -502,6 +509,36 @@ func verifyBothSides(t *testing.T, e *env, c *testCase, file string, extra ...st
 		if res.code != 0 {
 			ps = append(ps, fmt.Sprintf("verify against the %s failed (exit %d): %s", s.name, res.code, firstLine(res.stdout+res.stderr)))
 		}
+	}
+	return ps.err()
+}
+
+func encryptedWithoutDecrypt(t *testing.T, e *env, c *testCase, root, format string) error {
+	dir := t.TempDir()
+	encPub := filepath.Join(dir, "enc.pub")
+	sig := filepath.Join(dir, "sig.pem")
+	for _, k := range [][2]string{{filepath.Join(dir, "enc.pem"), encPub}, {sig, filepath.Join(dir, "sig.pub")}} {
+		openssl(t, "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072", "-out", k[0])
+		openssl(t, "rsa", "-in", k[0], "-pubout", "-out", k[1])
+	}
+	file, err := export(t, e, c.mount+"/"+root, format, "--encrypt", "--public-key", encPub, "--signing-key", sig)
+	if err != nil {
+		return err
+	}
+	var ps problems
+	// Imported below root, so anything written shows up in the target tree.
+	target := c.mount + "/" + root + "/forgot"
+	for _, sub := range []string{"import", "verify"} {
+		res := medusa(t, e, &e.dst, sub, target, file)
+		if res.code == 0 {
+			ps = append(ps, sub+" of an encrypted file without --decrypt exited 0")
+		}
+		if !strings.Contains(res.stderr, "encrypted Medusa export: add --decrypt") {
+			ps = append(ps, fmt.Sprintf("%s did not say the file is encrypted: %q", sub, oneLine(res.stderr)))
+		}
+	}
+	if tree := readTree(t, &e.dst, c.mount, c.kv, root); len(tree) > 0 {
+		ps = append(ps, "secrets were written although the file was not decrypted")
 	}
 	return ps.err()
 }

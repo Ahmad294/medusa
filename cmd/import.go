@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
+	"github.com/jonasvinther/medusa/pkg/encrypt"
 	"github.com/jonasvinther/medusa/pkg/importer"
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
 
@@ -118,6 +120,11 @@ func readPlan(cmd *cobra.Command, file string) (*importer.Plan, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	// Without --decrypt, an encrypted file would be read as a legacy file
+	// and its envelope imported as a secret.
+	if !doDecrypt && encrypt.IsEnvelope(data) {
+		return nil, errors.New("this file is an encrypted Medusa export: add --decrypt with --private-key and --verify-key")
 	}
 	return importer.Parse(data)
 }

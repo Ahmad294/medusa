@@ -101,3 +101,16 @@ func TestCompareWithoutExtraCheck(t *testing.T) {
 		t.Fatalf("extras must not be reported without CheckExtra: %+v", r)
 	}
 }
+
+// Beyond maxExponent numbers are compared as text, not by value.
+func TestHugeExponentsAreComparedAsText(t *testing.T) {
+	if !Equal(json.Number("1e5000"), json.Number("1e5000")) {
+		t.Fatal("same text must be equal")
+	}
+	if Equal(json.Number("1e5000"), json.Number("10e4999")) {
+		t.Fatal("numbers beyond the exponent limit must be compared as text")
+	}
+	if !Equal(json.Number("1e3"), json.Number("1000")) {
+		t.Fatal("small exponents must still be compared by value")
+	}
+}

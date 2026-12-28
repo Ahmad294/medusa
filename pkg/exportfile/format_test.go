@@ -233,3 +233,40 @@ func TestRoot(t *testing.T) {
 		t.Fatalf("expected a root type error, got %v", err)
 	}
 }
+
+func TestRootMustBeValid(t *testing.T) {
+	for _, root := range []string{"../x", "..", "a//b", "a/./b", `a/\x01b`} {
+		data := "medusa_export: 2\nroot: \"" + root + "\"\nsecrets: []\n"
+		if _, err := Unmarshal([]byte(data)); err == nil || err.Error() != `"root" is not a valid path` {
+			t.Fatalf("root %q: %v", root, err)
+		}
+	}
+	for _, root := range []string{"", "app/db", "/app/"} {
+		if _, err := Unmarshal([]byte("medusa_export: 2\nroot: \"" + root + "\"\nsecrets: []\n")); err != nil {
+			t.Fatalf("root %q: %v", root, err)
+		}
+	}
+}
+
+func TestPathsAgreeWithRoot(t *testing.T) {
+	cases := map[string]struct{ data, want string }{
+		"outside root":     {"medusa_export: 2\nroot: zzz\nsecrets:\n  - path: a\n    data: {}\n", `secret path "a" is outside "root"`},
+		"prefix not below": {"medusa_export: 2\nroot: app\nsecrets:\n  - path: apple\n    data: {}\n", `secret path "apple" is outside "root"`},
+		"skipped outside":  {"medusa_export: 2\nroot: app\nsecrets: []\nskipped:\n  - path: b\n    reason: r\n", `secret path "b" is outside "root"`},
+		"in both lists":    {"medusa_export: 2\nsecrets:\n  - path: a\n    data: {}\nskipped:\n  - path: a\n    reason: r\n", `secret path "a" is listed under both "secrets" and "skipped"`},
+	}
+	for name, c := range cases {
+		if _, err := Unmarshal([]byte(c.data)); err == nil || err.Error() != c.want {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	for name, data := range map[string]string{
+		"folder":        "medusa_export: 2\nroot: app\nsecrets:\n  - path: app/db\n    data: {}\nskipped:\n  - path: app/gone\n    reason: r\n",
+		"single secret": "medusa_export: 2\nroot: app/db\nsecrets:\n  - path: app/db\n    data: {}\n",
+		"whole mount":   "medusa_export: 2\nroot: \"\"\nsecrets:\n  - path: a\n    data: {}\n  - path: b/c\n    data: {}\n",
+	} {
+		if _, err := Unmarshal([]byte(data)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}

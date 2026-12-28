@@ -81,6 +81,11 @@ secret is missing, different or extra.`,
 		}
 
 		if plan.HasRoot {
+			if plan.Root != "" {
+				if err := vaultengine.ValidateSecretPath(target(plan.Root)); err != nil {
+					return fmt.Errorf("refusing to verify: %w", err)
+				}
+			}
 			// Read everything below the exported path, to find extras too.
 			in.CheckExtra = true
 			doc, err := client.Export(target(plan.Root) + "/")

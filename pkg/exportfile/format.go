@@ -32,6 +32,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Version is the format version this package writes.
@@ -135,6 +136,17 @@ func fromTree(top map[string]interface{}) (*Document, error) {
 			return nil, errors.New(`"root" must be a string`)
 		}
 		d.Root, d.HasRoot = strings.Trim(root, "/"), true
+		if d.Root != "" && !validRoot(d.Root) {
+			return nil, errors.New(`"root" is not a valid path`)
+		}
+	}
+	// Every listed path must be below root, or verify looks in the wrong
+	// place.
+	inRoot := func(p string) error {
+		if d.Root == "" || p == d.Root || strings.HasPrefix(p, d.Root+"/") {
+			return nil
+		}
+		return fmt.Errorf(`secret path %q is outside "root"`, p)
 	}
 	secrets, ok := top["secrets"].([]interface{})
 	if !ok {
@@ -152,6 +164,9 @@ func fromTree(top map[string]interface{}) (*Document, error) {
 		}
 		if seen[p] {
 			return nil, fmt.Errorf("secret path %q appears more than once", p)
+		}
+		if err := inRoot(p); err != nil {
+			return nil, err
 		}
 		seen[p] = true
 		data, ok := fields["data"].(map[string]interface{})
@@ -175,11 +190,33 @@ func fromTree(top map[string]interface{}) (*Document, error) {
 			if err != nil {
 				return nil, err
 			}
+			if seen[p] {
+				return nil, fmt.Errorf(`secret path %q is listed under both "secrets" and "skipped"`, p)
+			}
+			if err := inRoot(p); err != nil {
+				return nil, err
+			}
 			reason, _ := fields["reason"].(string)
 			d.Skipped = append(d.Skipped, Skipped{Path: p, Reason: reason})
 		}
 	}
 	return d, nil
+}
+
+// validRoot reports whether root, trimmed of "/", is a usable path: no
+// empty, "." or ".." segment and no control character.
+func validRoot(root string) bool {
+	for _, seg := range strings.Split(root, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	for _, r := range root {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func checkVersion(v interface{}) error {

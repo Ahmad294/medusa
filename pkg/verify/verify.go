@@ -205,6 +205,7 @@ func exact(s string) (*big.Rat, bool) {
 	}
 	if m := exponent.FindStringSubmatch(s); m != nil {
 		e, err := strconv.Atoi(m[1])
+		// Beyond the limit, numbers are compared as text.
 		if err != nil || e > maxExponent || e < -maxExponent {
 			return nil, false
 		}

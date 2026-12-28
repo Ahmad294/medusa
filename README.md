@@ -207,6 +207,7 @@ An export lists every secret with its full path below the mount, and `root` reco
 - Empty secrets are exported, and a secret can have the same name as a folder.
 - A KV v2 secret whose latest version is deleted or destroyed has no readable value. It is not exported, but listed under `skipped` with the reason, and reported on stderr by both export and import.
 - Reading is strict: unknown fields, duplicate paths or keys, YAML aliases, a second YAML document and files from a newer Medusa are refused, so nothing in a file is silently ignored.
+- `root`, the exported path, must be a valid path, and every secret the file lists (also under `skipped`) must be at or below it.
 - Numbers written by hand must be plain decimal (`17`, `-0.5`, `1e3`). Other YAML forms such as `017`, `0x1F` or `1_000` are refused; quote them to keep them as text.
 - Importing into a KV v1 mount refuses secrets with a top-level key named `path`, and writes nothing: OpenBao's KV v1 replaces that key with the secret's path.
 
@@ -253,6 +254,8 @@ EXTRA      secret/A/Xa/New
 5 secret(s) checked: 3 matched, 1 missing, 1 different, 1 extra
 Error: verification failed: 3 problem(s); the server does not match export.yaml
 ```
+
+An encrypted export needs `--decrypt` (with `--private-key` and `--verify-key`) for verify, as for import; without it the file is refused.
 
 Values are compared exactly; numbers are compared by value, so `1.0` and `1` match. Files written by earlier Medusa versions do not record the exported path, so for them only the secrets in the file are checked and extra secrets on the server are not looked for.
 
