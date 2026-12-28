@@ -103,7 +103,7 @@ func (client *Client) writeSecret(path string, data map[string]interface{}, crea
 
 	// Vault API errors do not echo the request body, so they are safe to show.
 	_, err := client.vc.Logical().Write(finalPath, finalData)
-	if err != nil && !createOnly && client.engineType != "kv1" && isCASRequired(err) {
+	if err != nil && !createOnly && client.engineType != KV1 && isCASRequired(err) {
 		return client.overwriteWithCAS(path, finalPath, data, err)
 	}
 	if err != nil {

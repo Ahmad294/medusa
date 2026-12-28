@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"time"
+	"unicode"
 )
 
 // Metadata is the KV v2 metadata of a secret that Medusa migrates: its
@@ -104,6 +105,14 @@ func metadataFromMap(fields map[string]interface{}, strict bool) (*Metadata, err
 			m.DeleteVersionAfter, err = duration(v)
 		case fieldCustomMetadata:
 			m.CustomMetadata, err = stringMap(v)
+			if err == nil && strict {
+				// Refused here, the file is rejected before anything is
+				// written; refused by the server, a value would be left
+				// on the target without its metadata.
+				if err := checkCustomMetadata(m.CustomMetadata); err != nil {
+					return nil, fmt.Errorf("metadata field %q: %w", k, err)
+				}
+			}
 		default:
 			if strict {
 				return nil, fmt.Errorf("unknown metadata field %q", k)
@@ -171,6 +180,50 @@ func stringMap(v interface{}) (map[string]string, error) {
 		out[k] = s
 	}
 	return out, nil
+}
+
+// The limits Vault and OpenBao enforce on custom metadata. Lengths are in
+// bytes, and empty keys and values are refused.
+const (
+	maxCustomMetadataKeys     = 64
+	maxCustomMetadataKeyLen   = 128
+	maxCustomMetadataValueLen = 512
+)
+
+// checkCustomMetadata applies the server limits to custom metadata, so a
+// file the server would refuse is refused before anything is written.
+// Errors name the key, never the value.
+func checkCustomMetadata(m map[string]string) error {
+	if len(m) > maxCustomMetadataKeys {
+		return fmt.Errorf("has %d keys, at most %d are allowed", len(m), maxCustomMetadataKeys)
+	}
+	for _, k := range sortedKeys(m) {
+		v := m[k]
+		switch {
+		case k == "":
+			return errors.New("has an empty key")
+		case len(k) > maxCustomMetadataKeyLen:
+			return fmt.Errorf("key %q... is longer than %d bytes", k[:32], maxCustomMetadataKeyLen)
+		case !printable(k):
+			return fmt.Errorf("key %q contains a character that is not printable", k)
+		case v == "":
+			return fmt.Errorf("value for key %q is empty", k)
+		case len(v) > maxCustomMetadataValueLen:
+			return fmt.Errorf("value for key %q is longer than %d bytes", k, maxCustomMetadataValueLen)
+		case !printable(v):
+			return fmt.Errorf("value for key %q contains a character that is not printable", k)
+		}
+	}
+	return nil
+}
+
+func printable(s string) bool {
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // sortedKeys returns the keys of m in order.

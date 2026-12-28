@@ -188,6 +188,7 @@ unless overwrite is given.
 		}
 		var failed []string
 		written, skipped := 0, 0
+		metadataFailed := false
 		for _, path := range paths {
 			if exists[path] && ifExists == ifExistsSkip {
 				fmt.Fprintf(cmd.OutOrStdout(), "Secret already exists, left unchanged: %s\n", client.DisplayPath(path))
@@ -201,6 +202,8 @@ unless overwrite is given.
 				if md := metadata[path]; writeMeta && (md != nil || ifExists == ifExistsOverwrite) {
 					if err := client.WriteMetadata(path, md); err != nil {
 						failed = append(failed, err.Error())
+						var we *vaultengine.WriteError
+						metadataFailed = metadataFailed || (errors.As(err, &we) && we.Metadata)
 					}
 				}
 			case ifExists == ifExistsSkip && errors.Is(err, vaultengine.ErrSecretExists):
@@ -211,7 +214,11 @@ unless overwrite is given.
 			}
 		}
 		if len(failed) > 0 {
-			return fmt.Errorf("the import is incomplete: %d of %d secret(s) written, %d problem(s):\n  %s", written, len(targets), len(failed), strings.Join(failed, "\n  "))
+			hint := ""
+			if metadataFailed {
+				hint = "\nvalues without their metadata are on the server; once the cause is fixed, re-run with --if-exists=overwrite to complete them"
+			}
+			return fmt.Errorf("the import is incomplete: %d of %d secret(s) written, %d problem(s):\n  %s%s", written, len(targets), len(failed), strings.Join(failed, "\n  "), hint)
 		}
 		if skipped > 0 {
 			fmt.Fprintf(cmd.OutOrStdout(), "%d secret(s) written, %d left unchanged because they already exist\n", written, skipped)

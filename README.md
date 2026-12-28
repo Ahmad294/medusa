@@ -270,7 +270,7 @@ secrets:
         owner: payments-team
 ```
 
-Import writes each secret's value, then its metadata. With `--if-exists=overwrite` it also resets the metadata of secrets that have none in the file, so a replaced secret matches the file completely, and a secret that requires check-and-set (`cas_required`) is replaced at its current version. Only the current value and the metadata are migrated, not older versions. A file with metadata cannot be imported into a KV v1 mount, which cannot store it: the import is refused before anything is written. `--display-keys-only` hides custom metadata values as well.
+Import writes each secret's value, then its metadata. With `--if-exists=overwrite` it also resets the metadata of secrets that have none in the file, so a replaced secret matches the file completely, and a secret that requires check-and-set (`cas_required`) is replaced at its current version. Files from earlier Medusa versions (legacy files) say nothing about metadata, so it is left unchanged. Overwriting on a target that requires check-and-set needs `read` on `<mount>/metadata` to find each secret's current version. Only the current value and the metadata are migrated, not older versions. A file with metadata cannot be imported into a KV v1 mount, which cannot store it: the import is refused before anything is written. `--display-keys-only` hides custom metadata values as well.
 
 `--output` files are created with owner-only permissions. Prefer `--encrypt` whenever the export leaves the machine.
 

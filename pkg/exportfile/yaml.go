@@ -82,7 +82,7 @@ func metadataNode(m *Metadata) *yaml.Node {
 		custom.Style = yaml.FlowStyle
 	}
 	for _, k := range sortedKeys(m.CustomMetadata) {
-		custom.Content = append(custom.Content, str(k), str(m.CustomMetadata[k]))
+		custom.Content = append(custom.Content, dataStr(k), dataStr(m.CustomMetadata[k]))
 	}
 	return mapping(
 		pair{fieldMaxVersions, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(m.MaxVersions)}},

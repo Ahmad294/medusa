@@ -149,6 +149,27 @@ func TestImportMetadataWriteFailure(t *testing.T) {
 		!strings.Contains(err.Error(), "unable to write the metadata of secret path [denied/m/s]: HTTP 403: permission denied") {
 		t.Fatalf("expected a metadata failure, got %v", err)
 	}
+	if want := "\nvalues without their metadata are on the server; once the cause is fixed, re-run with --if-exists=overwrite to complete them"; !strings.HasSuffix(err.Error(), want) {
+		t.Fatalf("the error does not end with the re-run hint:\n%v", err)
+	}
+	if strings.Contains(err.Error(), "payments") || strings.Contains(err.Error(), "secret-value") {
+		t.Fatalf("a value was printed: %v", err)
+	}
+}
+
+func TestImportRefusesCustomMetadataOverServerLimits(t *testing.T) {
+	file := strings.Replace(withMeta, "owner: payments", "owner: "+strings.Repeat("p", 513), 1)
+	v := startMetaVault(t, kv2Mount)
+	_, err := v.run(t, "import", "secret/new", importFile(t, file))
+	if err == nil || !strings.Contains(err.Error(), `metadata field "custom_metadata": value for key "owner" is longer than 512 bytes`) {
+		t.Fatalf("expected the file to be refused, got %v", err)
+	}
+	if strings.Contains(err.Error(), "ppppp") {
+		t.Fatalf("the value was printed: %v", err)
+	}
+	if len(v.writes) != 0 {
+		t.Fatalf("wrote although the file is refused: %+v", v.writes)
+	}
 }
 
 func TestVerifyComparesMetadata(t *testing.T) {

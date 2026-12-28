@@ -160,3 +160,90 @@ func TestOverwriteSecretThatRequiresCAS(t *testing.T) {
 		t.Fatalf("create-only retried or succeeded: %v, %v", err, bodies)
 	}
 }
+
+// treeServer is a fake KV v2 mount. lists maps a folder (no slashes at the
+// ends, "" for the mount root) to its keys, or to nil for a 403. Every
+// secret in secrets is readable; its metadata is readable unless it is in
+// hiddenMeta.
+func treeServer(t *testing.T, lists map[string][]string, secrets []string, hiddenMeta string) *Client {
+	t.Helper()
+	isSecret := map[string]bool{}
+	for _, s := range secrets {
+		isSecret[s] = true
+	}
+	forbid := func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"errors":["permission denied"]}`))
+	}
+	return newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("list") == "true" || r.Method == "LIST" {
+			keys, ok := lists[strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/secret/metadata"), "/")]
+			switch {
+			case !ok:
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"errors":[]}`))
+			case keys == nil:
+				forbid(w)
+			default:
+				b, _ := json.Marshal(map[string]interface{}{"data": map[string]interface{}{"keys": keys}})
+				w.Write(b)
+			}
+			return
+		}
+		if p, ok := strings.CutPrefix(r.URL.Path, "/v1/secret/data/"); ok && isSecret[p] {
+			w.Write([]byte(`{"data":{"data":{"k":"v"},"metadata":{"deletion_time":"","destroyed":false}}}`))
+			return
+		}
+		if p, ok := strings.CutPrefix(r.URL.Path, "/v1/secret/metadata/"); ok && isSecret[p] {
+			if p == hiddenMeta {
+				forbid(w)
+				return
+			}
+			w.Write([]byte(`{"data":{"current_version":1,"max_versions":0,"cas_required":false,"delete_version_after":"0s","custom_metadata":{"owner":"x"}}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`{"errors":[]}`))
+	})
+}
+
+// expectMetadataReadError checks that an export failed because the
+// metadata of want could not be read, and returned no document.
+func expectMetadataReadError(t *testing.T, doc *exportfile.Document, err error, want string) {
+	t.Helper()
+	var readErrs ReadErrors
+	if !errors.As(err, &readErrs) {
+		t.Fatalf("expected ReadErrors, got %v", err)
+	}
+	found := false
+	for _, e := range readErrs {
+		found = found || e.Path == want+" (metadata)"
+	}
+	if !found {
+		t.Fatalf("expected %q to be reported, got %+v", want+" (metadata)", readErrs)
+	}
+	if doc != nil {
+		t.Fatalf("a document was returned although metadata is missing: %+v", doc.Secrets)
+	}
+}
+
+func TestFolderExportFailsWhenMetadataIsUnreadable(t *testing.T) {
+	client := treeServer(t, map[string][]string{"": {"app/"}, "app": {"hidden", "ok"}}, []string{"app/ok", "app/hidden"}, "app/hidden")
+	doc, err := client.Export("app/")
+	expectMetadataReadError(t, doc, err, "secret/app/hidden")
+}
+
+func TestSecretAtFolderPathFailsWhenMetadataIsUnreadable(t *testing.T) {
+	secrets := []string{"app/both", "app/both/child"}
+	t.Run("parent listed", func(t *testing.T) {
+		client := treeServer(t, map[string][]string{"app": {"both", "both/"}, "app/both": {"child"}}, secrets, "app/both")
+		doc, err := client.Export("app/both/")
+		expectMetadataReadError(t, doc, err, "secret/app/both")
+	})
+	t.Run("parent not listable", func(t *testing.T) {
+		client := treeServer(t, map[string][]string{"app": nil, "app/both": {"child"}}, secrets, "app/both")
+		doc, err := client.Export("app/both/")
+		expectMetadataReadError(t, doc, err, "secret/app/both")
+	})
+}
