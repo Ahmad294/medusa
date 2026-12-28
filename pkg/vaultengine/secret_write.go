@@ -24,6 +24,21 @@ func (client *Client) SecretWrite(path string, data map[string]interface{}) erro
 	return client.WriteSecret(path, data)
 }
 
+// WritesKey reports whether writing data stores a top-level key named key.
+// For a legacy file (legacy set), a "json-object" entry stands for the
+// whole secret, as in SecretWrite.
+func WritesKey(data map[string]interface{}, key string, legacy bool) bool {
+	if jsonVal, ok := data["json-object"]; legacy && ok {
+		obj, err := parseJSONObject(jsonVal)
+		if err != nil {
+			return false
+		}
+		data = obj
+	}
+	_, ok := data[key]
+	return ok
+}
+
 // WriteSecret writes data as the new value of the secret at path, exactly
 // as given. It prints a line to stdout when the secret was written and
 // returns an error naming the path when it was not. Messages never include

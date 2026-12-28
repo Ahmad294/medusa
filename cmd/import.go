@@ -77,6 +77,21 @@ var importCmd = &cobra.Command{
 		}
 		sort.Strings(paths)
 
+		// OpenBao's KV v1 replaces a data key named "path" with the secret's
+		// path; Vault keeps it. Medusa cannot tell the two apart, so such
+		// secrets are refused for every KV v1 target, before any write.
+		if client.EngineType() == vaultengine.KV1 {
+			var affected []string
+			for _, path := range paths {
+				if vaultengine.WritesKey(targets[path], "path", plan.Legacy) {
+					affected = append(affected, client.DisplayPath(path))
+				}
+			}
+			if len(affected) > 0 {
+				return fmt.Errorf("refusing to import: KV v1 cannot store a top-level key named \"path\" (OpenBao replaces it with the secret's path); affected secrets: %s", strings.Join(affected, ", "))
+			}
+		}
+
 		// Legacy files carry nested values as a "json-object" string;
 		// current files carry every value exactly as it is.
 		write := client.WriteSecret

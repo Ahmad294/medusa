@@ -51,3 +51,10 @@ func TestParseRefusesBrokenVersionedFile(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyImportRefusesVersionedData(t *testing.T) {
+	_, err := Import([]byte("medusa_export: 2\nsecrets: broken\n"))
+	if err == nil || !strings.Contains(err.Error(), "has a format version but is not valid") {
+		t.Fatalf("expected a refusal, got %v", err)
+	}
+}

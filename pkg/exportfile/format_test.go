@@ -111,7 +111,7 @@ func TestStrictReading(t *testing.T) {
 		"duplicate json key":   {`{"medusa_export":2,"secrets":[{"path":"a","data":{"k":"x","k":"y"}}]}`, "appears more than once"},
 		"yaml alias":           {"medusa_export: 2\nsecrets:\n  - path: a\n    data: &d {k: v}\n  - path: b\n    data: *d\n", "aliases are not allowed"},
 		"yaml merge key":       {"medusa_export: 2\nsecrets:\n  - path: a\n    data:\n      <<: {k: v}\n", "keys must be plain strings"},
-		"infinity":             {"medusa_export: 2\nsecrets:\n  - path: a\n    data:\n      f: .inf\n", "not representable in JSON"},
+		"infinity":             {"medusa_export: 2\nsecrets:\n  - path: a\n    data:\n      f: .inf\n", "number must be plain decimal digits"},
 		"binary":               {"medusa_export: 2\nsecrets:\n  - path: a\n    data:\n      b: !!binary aGk=\n", "unsupported YAML tag"},
 	}
 	for name, c := range cases {
@@ -143,14 +143,55 @@ func TestErrorsDoNotQuoteValues(t *testing.T) {
 	}
 }
 
-func TestOtherYAMLNumberFormsAreExact(t *testing.T) {
-	d, err := Unmarshal([]byte("medusa_export: 2\nsecrets:\n  - path: a\n    data:\n      hex: 0x1F\n      big: 123456789012345678901234567890\n      plus: +5\n      flt: 1.\n"))
+func TestOtherYAMLNumberFormsAreRefused(t *testing.T) {
+	for _, n := range []string{"017", "0x1F", "1_000", "+5", ".5", "1.", "0o17"} {
+		t.Run(n, func(t *testing.T) {
+			_, err := Unmarshal([]byte("medusa_export: 2\nsecrets:\n  - path: a\n    data:\n      n: " + n + "\n"))
+			want := "line 5: number must be plain decimal digits; quote it to keep it as text"
+			if err == nil || err.Error() != want {
+				t.Fatalf("expected %q, got %v", want, err)
+			}
+		})
+	}
+}
+
+func TestCanonicalNumbersAreExact(t *testing.T) {
+	d, err := Unmarshal([]byte("medusa_export: 2\nsecrets:\n  - path: a\n    data:\n      z: -0\n      f: 1.0\n      e: 1e3\n      big: 12345678901234567890\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]interface{}{"hex": json.Number("31"), "big": json.Number("123456789012345678901234567890"), "plus": json.Number("5"), "flt": json.Number("1")}
+	want := map[string]interface{}{"z": json.Number("-0"), "f": json.Number("1.0"), "e": json.Number("1e3"), "big": json.Number("12345678901234567890")}
 	if !reflect.DeepEqual(d.Secrets[0].Data, want) {
 		t.Fatalf("got %#v", d.Secrets[0].Data)
+	}
+}
+
+func TestOneYAMLDocumentOnly(t *testing.T) {
+	const v2 = "medusa_export: 2\nsecrets:\n  - path: a\n    data:\n      k: dummy\n"
+	if _, err := Unmarshal([]byte(v2 + "---\nx: 1\n")); err == nil || err.Error() != "an export file must hold exactly one YAML document" {
+		t.Fatalf("second document not refused: %v", err)
+	}
+	for name, data := range map[string]string{"plain": v2, "leading marker": "---\n" + v2} {
+		if d, err := Unmarshal([]byte(data)); err != nil || len(d.Secrets) != 1 {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, err := Unmarshal([]byte("A:\n  k: v\n---\nB: 1\n")); !errors.Is(err, ErrNotVersioned) {
+		t.Fatalf("legacy file: expected ErrNotVersioned, got %v", err)
+	}
+}
+
+func TestYAML11WordsQuotedInKeysAndValues(t *testing.T) {
+	data := map[string]interface{}{"on": "12:30", "Y": "yes"}
+	out := mustYAML(t, data)
+	for _, want := range []string{`"on": "12:30"`, `"Y": "yes"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("%s not quoted:\n%s", want, out)
+		}
+	}
+	d, err := Unmarshal([]byte(out))
+	if err != nil || !reflect.DeepEqual(d.Secrets[0].Data, data) {
+		t.Fatalf("round trip changed the data: %v %#v", err, d)
 	}
 }
 

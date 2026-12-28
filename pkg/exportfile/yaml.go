@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
-	"math/big"
 	"regexp"
 	"sort"
 	"strconv"
@@ -27,6 +27,8 @@ var yaml11Bools = map[string]bool{
 var (
 	jsonInt    = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
 	jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
+	// sexagesimal is what YAML 1.1 reads as a base-60 number: 12:30 is 750.
+	sexagesimal = regexp.MustCompile(`^[-+]?[0-9]+(:[0-5]?[0-9])+$`)
 )
 
 func marshalYAML(d *Document) ([]byte, error) {
@@ -71,6 +73,19 @@ func str(s string) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s}
 }
 
+// dataStr is a key or string value of secret data. The encoder quotes
+// strings that YAML 1.2 would read back as another type, such as "0123" or
+// "null". Strings that only YAML 1.1 reads as another type (booleans such
+// as "on", base-60 numbers such as "12:30") are quoted too, for other tools
+// reading the file.
+func dataStr(s string) *yaml.Node {
+	n := str(s)
+	if yaml11Bools[strings.ToLower(s)] || sexagesimal.MatchString(s) {
+		n.Style = yaml.DoubleQuotedStyle
+	}
+	return n
+}
+
 // pair is one key and value of a mapping node.
 type pair struct {
 	key   string
@@ -94,14 +109,7 @@ func toNode(v interface{}) (*yaml.Node, error) {
 	case bool:
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(v)}, nil
 	case string:
-		// The encoder quotes strings that YAML 1.2 would read back as
-		// another type, such as "0123" or "null". Words that only YAML 1.1
-		// reads as booleans are quoted too, for other tools reading the file.
-		n := str(v)
-		if yaml11Bools[strings.ToLower(v)] {
-			n.Style = yaml.DoubleQuotedStyle
-		}
-		return n, nil
+		return dataStr(v), nil
 	case json.Number:
 		s := v.String()
 		switch {
@@ -133,7 +141,7 @@ func toNode(v interface{}) (*yaml.Node, error) {
 			if err != nil {
 				return nil, fmt.Errorf("key %q: %w", k, err)
 			}
-			n.Content = append(n.Content, str(k), child)
+			n.Content = append(n.Content, dataStr(k), child)
 		}
 		return n, nil
 	case []interface{}:
@@ -152,8 +160,9 @@ func toNode(v interface{}) (*yaml.Node, error) {
 }
 
 func decodeYAML(data []byte) (interface{}, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	if err := dec.Decode(&doc); err != nil {
 		// Not valid YAML for this parser: leave it to the legacy importer,
 		// which reports errors without quoting the data.
 		return nil, ErrNotVersioned
@@ -164,6 +173,12 @@ func decodeYAML(data []byte) (interface{}, error) {
 	root := doc.Content[0]
 	if root.Kind != yaml.MappingNode || !hasKey(root, versionKey) {
 		return nil, ErrNotVersioned
+	}
+	// The decoder reads one document at a time: a second one would be
+	// ignored silently.
+	var next yaml.Node
+	if err := dec.Decode(&next); err != io.EOF {
+		return nil, errors.New("an export file must hold exactly one YAML document")
 	}
 	return fromNode(root)
 }
@@ -230,26 +245,14 @@ func scalar(n *yaml.Node) (interface{}, error) {
 			return nil, fmt.Errorf("line %d: invalid boolean", n.Line)
 		}
 		return b, nil
-	case "!!int":
-		if jsonInt.MatchString(n.Value) {
-			return json.Number(n.Value), nil
-		}
-		// Other YAML integer forms (0x1F, 0o17, +5, 1_000) are converted
-		// to plain decimal digits, exactly.
-		i, ok := new(big.Int).SetString(n.Value, 0)
-		if !ok {
-			return nil, fmt.Errorf("line %d: invalid integer", n.Line)
-		}
-		return json.Number(i.String()), nil
-	case "!!float":
+	case "!!int", "!!float":
+		// Medusa writes numbers as plain decimal digits. Other YAML forms
+		// (017, 0x1F, 1_000, +5, .5) are refused rather than converted: a
+		// hand-written 017 may well be meant as text.
 		if jsonNumber.MatchString(n.Value) {
 			return json.Number(n.Value), nil
 		}
-		f, err := strconv.ParseFloat(n.Value, 64)
-		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
-			return nil, fmt.Errorf("line %d: number is not representable in JSON", n.Line)
-		}
-		return json.Number(strconv.FormatFloat(f, 'g', -1, 64)), nil
+		return nil, fmt.Errorf("line %d: number must be plain decimal digits; quote it to keep it as text", n.Line)
 	default:
 		return nil, fmt.Errorf("line %d: unsupported YAML tag %s", n.Line, n.ShortTag())
 	}

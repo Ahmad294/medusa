@@ -241,6 +241,11 @@ func (client *Client) SetEngineType(engineType string) {
 	client.engineType = engineType
 }
 
+// EngineType returns the KV version set with SetEngineType.
+func (client *Client) EngineType() string {
+	return client.engineType
+}
+
 func (client *Client) newVaultClient(cfg ClientConfig) error {
 	// DefaultConfig reads the standard Vault environment variables, so a CA
 	// bundle given through VAULT_CACERT etc. is honoured.

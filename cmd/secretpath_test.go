@@ -110,13 +110,13 @@ func TestExportPathThatIsSecretAndFolder(t *testing.T) {
 func TestExportPathParentNotListable(t *testing.T) {
 	p := &pathServer{
 		lists: map[string]fakeAnswer{"app/db": keys("child"), "app": {403, denied}},
-		reads: map[string]fakeAnswer{"app/db/child": secret(`{"c":"secret-2"}`)},
+		reads: map[string]fakeAnswer{"app/db": {403, denied}, "app/db/child": secret(`{"c":"secret-2"}`)},
 	}
 	out, content, err := exportTo(t, p, "secret/app/db")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "WARNING: cannot check whether secret/app/db is also a secret: no list permission on secret/app/\n"; out != want {
+	if want := "WARNING: cannot check whether secret/app/db is also a secret: no list permission on secret/app/, and reading it failed (HTTP 403: permission denied)\n"; out != want {
 		t.Fatalf("warning is %q, want %q", out, want)
 	}
 	if !strings.Contains(content, "c: secret-2") {

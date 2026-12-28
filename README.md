@@ -204,7 +204,9 @@ An export lists every secret with its full path below the mount. Importing the f
 - Values keep their exact JSON types: numbers keep all their digits, `null` stays `null`, nested objects and lists stay nested, and strings that look like numbers or booleans stay strings.
 - Empty secrets are exported, and a secret can have the same name as a folder.
 - A KV v2 secret whose latest version is deleted or destroyed has no readable value. It is not exported, but listed under `skipped` with the reason, and reported on stderr by both export and import.
-- Reading is strict: unknown fields, duplicate paths or keys, YAML aliases and files from a newer Medusa are refused, so nothing in a file is silently ignored.
+- Reading is strict: unknown fields, duplicate paths or keys, YAML aliases, a second YAML document and files from a newer Medusa are refused, so nothing in a file is silently ignored.
+- Numbers written by hand must be plain decimal (`17`, `-0.5`, `1e3`). Other YAML forms such as `017`, `0x1F` or `1_000` are refused; quote them to keep them as text.
+- Importing into a KV v1 mount refuses secrets with a top-level key named `path`, and writes nothing: OpenBao's KV v1 replaces that key with the secret's path.
 
 `--output` files are created with owner-only permissions. Prefer `--encrypt` whenever the export leaves the machine.
 

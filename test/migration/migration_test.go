@@ -238,6 +238,24 @@ func cases() []testCase {
 			run:  pathIsSecretAndFolder,
 		},
 		{
+			// c/folder is a secret and the folder of c/folder/s.
+			name: "secret-at-folder-path", mount: "secret", kv: 2,
+			seed: seedSecrets(map[string]string{"c/folder": `{"k":"dummy-folder-secret"}`, "c/folder/s": `{"z":"dummy-child-secret"}`}),
+			run:  secretAtFolderPath,
+		},
+		{
+			name: "secret-at-folder-path-kv1", mount: "kv1", kv: 1,
+			seed: seedSecrets(map[string]string{"c/folder": `{"k":"dummy-folder-secret"}`, "c/folder/s": `{"z":"dummy-child-secret"}`}),
+			run:  secretAtFolderPath,
+		},
+		{
+			// OpenBao's KV v1 replaces a data key named "path" with the
+			// secret's path, so such an import is refused as a whole.
+			name: "kv1-path-key", mount: "kv1", kv: 1,
+			seed: seedSecrets(map[string]string{"s": `{"path":"dummy-path-value","k":"dummy-other"}`, "t": `{"k":"dummy-plain"}`}),
+			run:  kv1PathKey,
+		},
+		{
 			name: "engine-type-mismatch", mount: "kv1", kv: 1, formats: []string{"yaml"},
 			seed: seedSecrets(map[string]string{"app/cfg": `{"pw":"kv1-value"}`}),
 			run:  engineTypeMismatch,
@@ -524,6 +542,43 @@ func pathIsSecretAndFolder(t *testing.T, e *env, c *testCase, root, format strin
 		return err
 	}
 	return compareTrees(t, e, c, root)
+}
+
+// secretAtFolderPath exports root/c/folder, which is a secret and a folder.
+// Both secrets must arrive.
+func secretAtFolderPath(t *testing.T, e *env, c *testCase, root, format string) error {
+	file, err := export(t, e, c.mount+"/"+root+"/c/folder", format)
+	if err != nil {
+		return err
+	}
+	if err := importFile(t, e, c.mount, file); err != nil {
+		return err
+	}
+	return compareTrees(t, e, c, root)
+}
+
+// kv1PathKey imports a secret with a top-level "path" key into KV v1. The
+// import must be refused, name the secret and write nothing.
+func kv1PathKey(t *testing.T, e *env, c *testCase, root, format string) error {
+	file, err := export(t, e, c.mount+"/"+root, format)
+	if err != nil {
+		return err
+	}
+	res := medusa(t, e, &e.dst, "import", c.mount, file)
+	var ps problems
+	if res.code == 0 {
+		ps = append(ps, "import of a \"path\" key into KV v1 exited 0")
+	}
+	if want := `KV v1 cannot store a top-level key named "path"`; !strings.Contains(res.stderr, want) || !strings.Contains(res.stderr, c.mount+"/"+root+"/s") {
+		ps = append(ps, fmt.Sprintf("refusal does not name the secret: %q", oneLine(res.stderr)))
+	}
+	if strings.Contains(res.stderr, c.mount+"/"+root+"/t") {
+		ps = append(ps, "refusal names a secret without a \"path\" key")
+	}
+	if tree := readTree(t, &e.dst, c.mount, c.kv, root); len(tree) > 0 {
+		ps = append(ps, "secrets were written despite the refusal")
+	}
+	return ps.err()
 }
 
 // engineTypeMismatch imports with -m kv2 into a KV v1 mount. The import must

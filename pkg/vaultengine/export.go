@@ -122,9 +122,10 @@ func (client *Client) exportFolder(doc *exportfile.Document, path string, keys [
 //
 // Whether path is also a secret is checked by listing its parent, never by
 // reading path blindly: a policy such as secret/data/app/* does not cover
-// secret/data/app, and a blind read would break exports that work today. If
-// the parent cannot be listed (HTTP 403), a warning is written and the
-// export goes on without the check.
+// secret/data/app, and a failed blind read must not break exports that work
+// today. If the parent cannot be listed, path is read directly: a secret
+// there is exported, nothing there is fine, and any other answer is a
+// warning, so the secret is never left out silently.
 func (client *Client) exportSecretAtFolderPath(doc *exportfile.Document, path string, failed *ReadErrors) error {
 	path = strings.Trim(path, "/")
 	if path == "" {
@@ -140,11 +141,23 @@ func (client *Client) exportSecretAtFolderPath(doc *exportfile.Document, path st
 	switch {
 	case errors.Is(err, ErrNoKeys):
 		return nil
-	case IsForbidden(err):
-		fmt.Fprintf(client.warningWriter(), "WARNING: cannot check whether %s is also a secret: no list permission on %s\n", client.displayPath(path), client.displayPath(parent))
-		return nil
 	case err != nil:
-		return err
+		listErr := err
+		data, skip, err := client.ReadSecret(path)
+		switch {
+		case errors.Is(err, ErrSecretNotFound):
+		case err != nil:
+			reason := fmt.Sprintf("listing %s failed (%s)", client.displayPath(parent), describeError(listErr))
+			if IsForbidden(listErr) {
+				reason = "no list permission on " + client.displayPath(parent)
+			}
+			fmt.Fprintf(client.warningWriter(), "WARNING: cannot check whether %s is also a secret: %s, and reading it failed (%s)\n", client.displayPath(path), reason, describeError(err))
+		case skip != "":
+			doc.Skipped = append(doc.Skipped, exportfile.Skipped{Path: path, Reason: skip})
+		default:
+			doc.Secrets = append(doc.Secrets, exportfile.Secret{Path: path, Data: data})
+		}
+		return nil
 	}
 	for _, key := range keys {
 		if fmt.Sprintf("%v", key) != leaf {
@@ -223,6 +236,11 @@ func (e ReadErrors) Error() string {
 
 var multiErrorPrefix = regexp.MustCompile(`^\d+ errors? occurred: `)
 
+// numberInError matches a number that a server quotes when it cannot parse
+// it, as in "json: cannot unmarshal number 1e400 into Go value". The number
+// is a secret value.
+var numberInError = regexp.MustCompile(`number \S+ into`)
+
 // describeError shortens a Vault API error to its status code and messages
 // on one line. Vault error responses never contain secret values.
 func describeError(err error) string {
@@ -232,9 +250,10 @@ func describeError(err error) string {
 		for _, m := range respErr.Errors {
 			// Vault wraps messages as "1 error occurred: * permission denied".
 			m = multiErrorPrefix.ReplaceAllString(strings.Join(strings.Fields(m), " "), "")
+			m = numberInError.ReplaceAllString(m, "number <withheld> into")
 			msgs = append(msgs, strings.TrimSpace(strings.TrimPrefix(m, "*")))
 		}
 		return fmt.Sprintf("HTTP %d: %s", respErr.StatusCode, strings.Join(msgs, "; "))
 	}
-	return strings.Join(strings.Fields(err.Error()), " ")
+	return numberInError.ReplaceAllString(strings.Join(strings.Fields(err.Error()), " "), "number <withheld> into")
 }
