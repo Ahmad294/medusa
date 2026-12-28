@@ -687,7 +687,7 @@ func exportOut(t *testing.T, e *env, path, format string, extra ...string) (stri
 	args := append([]string{"export", path, "--format", format, "--output", file}, extra...)
 	res := medusa(t, e, &e.src, args...)
 	if res.code != 0 {
-		return "", res, fmt.Errorf("export failed (exit %d): %s", res.code, firstLine(res.stdout+res.stderr))
+		return "", res, fmt.Errorf("export failed (exit %d): %s", res.code, oneLine(res.stdout+res.stderr))
 	}
 	data, err := os.ReadFile(file) // #nosec G304 -- file in the test's temp dir
 	if err != nil {
@@ -701,7 +701,7 @@ func importFile(t *testing.T, e *env, path, file string, extra ...string) error 
 	args := append([]string{"import", path, file}, extra...)
 	res := medusa(t, e, &e.dst, args...)
 	if res.code != 0 {
-		return fmt.Errorf("import failed (exit %d): %s", res.code, firstLine(res.stdout+res.stderr))
+		return fmt.Errorf("import failed (exit %d): %s", res.code, oneLine(res.stdout+res.stderr))
 	}
 	return nil
 }
@@ -997,6 +997,12 @@ func joinPath(a, b string) string {
 		return a
 	}
 	return a + "/" + b
+}
+
+// oneLine joins all of the output on one line, so a reason printed below a
+// summary line still reaches the report and the symptom match.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func firstLine(s string) string {
