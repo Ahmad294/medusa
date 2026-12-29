@@ -241,7 +241,7 @@ func (client *Client) SetEngineType(engineType string) {
 	client.engineType = engineType
 }
 
-// EngineType returns the KV version set with SetEngineType.
+// EngineType returns the KV version in use, KV1 or KV2.
 func (client *Client) EngineType() string {
 	return client.engineType
 }

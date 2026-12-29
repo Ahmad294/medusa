@@ -76,7 +76,7 @@ func TestImportErrorsAreCompact(t *testing.T) {
 	}
 
 	_, err := runRoot(t, "import", "secret/app", file, "--address="+srv.URL, "--token-file="+tokenFile)
-	want := "1 of 2 secrets failed to import (1 written):\n" +
+	want := "the import is incomplete: 1 of 2 secret(s) written, 1 problem(s):\n" +
 		"  unable to write secret path [app/denied]: HTTP 403: permission denied"
 	if err == nil || err.Error() != want {
 		t.Fatalf("unexpected error:\n%v", err)

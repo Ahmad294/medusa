@@ -21,9 +21,12 @@ const denied = `{"errors":["1 error occurred:\n\t* permission denied\n\n"]}`
 // given per path below the mount. Anything else is a 404.
 type pathServer struct {
 	lists, reads map[string]fakeAnswer
-	mu           sync.Mutex
-	listed       []string
-	requests     int
+	// metas answers KV v2 metadata reads; a readable secret without an
+	// entry has default metadata.
+	metas    map[string]fakeAnswer
+	mu       sync.Mutex
+	listed   []string
+	requests int
 }
 
 func (p *pathServer) start(t *testing.T) (string, string) {
@@ -43,6 +46,12 @@ func (p *pathServer) start(t *testing.T) (string, string) {
 			p.listed = append(p.listed, path)
 			p.mu.Unlock()
 			answer, ok = p.lists[path]
+		case strings.HasPrefix(r.URL.Path, "/v1/secret/metadata/"):
+			path := strings.TrimPrefix(r.URL.Path, "/v1/secret/metadata/")
+			if answer, ok = p.metas[path]; !ok {
+				_, ok = p.reads[path]
+				answer = fakeAnswer{200, `{"data":{"current_version":1,"max_versions":0,"cas_required":false,"delete_version_after":"0s","custom_metadata":null}}`}
+			}
 		default:
 			answer, ok = p.reads[strings.TrimPrefix(r.URL.Path, "/v1/secret/data/")]
 		}
@@ -104,6 +113,22 @@ func TestExportPathThatIsSecretAndFolder(t *testing.T) {
 		if !strings.Contains(content, want) {
 			t.Fatalf("export is\n%s\nwant it to contain\n%s", content, want)
 		}
+	}
+}
+
+func TestExportPathSecretKeepsMetadata(t *testing.T) {
+	p := &pathServer{
+		lists: map[string]fakeAnswer{"app/db": keys("child"), "app": keys("db", "db/")},
+		reads: map[string]fakeAnswer{"app/db": secret(`{"k":"secret-1"}`), "app/db/child": secret(`{"c":"secret-2"}`)},
+		metas: map[string]fakeAnswer{"app/db": {200, `{"data":{"current_version":3,"max_versions":5,"cas_required":false,"delete_version_after":"0s","custom_metadata":{"owner":"payments"}}}`}},
+	}
+	_, content, err := exportTo(t, p, "secret/app/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "  - path: app/db\n    data:\n      k: secret-1\n    metadata:\n"
+	if !strings.Contains(content, want) || !strings.Contains(content, "owner: payments") {
+		t.Fatalf("export is\n%s\nwant the metadata of app/db", content)
 	}
 }
 

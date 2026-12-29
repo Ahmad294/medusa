@@ -89,4 +89,6 @@ After importing, check the target with the same path and file:
 5 secret(s) checked: 5 matched, 0 missing, 0 different, 0 extra
 ```
 
-See [Verifying secrets](../README.md#verifying-secrets).
+Verify compares values and KV v2 metadata. See [Verifying secrets](../README.md#verifying-secrets).
+
+KV v2 secrets keep their settings and custom metadata (`max_versions`, `cas_required`, `delete_version_after`, `custom_metadata`) through export and import. Only the current value is migrated, not older versions. See [Export file format](../README.md#export-file-format).
