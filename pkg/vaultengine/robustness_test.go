@@ -16,8 +16,8 @@ func TestUnexpectedServerDataIsAnError(t *testing.T) {
 			_, err := c.FolderRead("app")
 			return err
 		}},
-		{"mount path not a string", `{"data":{"path":5}}`, "path is not a string", func(c *Client) error {
-			_, _, err := c.MountpathSplitPrefix("secret/app")
+		{"mount path not a string", `{"data":{"path":5,"type":"kv","options":{"version":"2"}}}`, "unable to find the mount", func(c *Client) error {
+			_, _, err := c.LookupMount("secret/app")
 			return err
 		}},
 	}
