@@ -31,7 +31,7 @@ func TestImportPathKeyInKV2(t *testing.T) {
 	if _, err := runRoot(t, "import", "secret/app", file, "--address="+addr, "--token-file="+token); err != nil {
 		t.Fatal(err)
 	}
-	if w := f.writes(); len(w) != 1 || w[0].body != `{"data":{"path":"dummy-1"}}` {
+	if w := f.writes(); len(w) != 1 || w[0].body != `{"data":{"path":"dummy-1"},"options":{"cas":0}}` {
 		t.Fatalf("unexpected writes: %+v", w)
 	}
 }
