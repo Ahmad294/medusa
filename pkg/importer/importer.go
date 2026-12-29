@@ -26,6 +26,10 @@ type Plan struct {
 	Secrets map[string]map[string]interface{}
 	// Skipped lists secrets the export left out, such as deleted ones.
 	Skipped []exportfile.Skipped
+	// Root is the exported path below the mount, if the file says
+	// (HasRoot); legacy files do not.
+	Root    string
+	HasRoot bool
 }
 
 // Parse reads an export file: the current versioned format, or a legacy
@@ -43,7 +47,12 @@ func Parse(data []byte) (*Plan, error) {
 		return nil, fmt.Errorf("invalid export file: %w", err)
 	}
 
-	plan := &Plan{Secrets: make(map[string]map[string]interface{}, len(doc.Secrets)), Skipped: doc.Skipped}
+	plan := &Plan{
+		Secrets: make(map[string]map[string]interface{}, len(doc.Secrets)),
+		Skipped: doc.Skipped,
+		Root:    doc.Root,
+		HasRoot: doc.HasRoot,
+	}
 	for _, s := range doc.Secrets {
 		plan.Secrets[s.Path] = s.Data
 	}

@@ -4,6 +4,7 @@
 // the mount, plus the secrets that were left out:
 //
 //	medusa_export: 2
+//	root: app
 //	secrets:
 //	  - path: app/db
 //	    data:
@@ -31,6 +32,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Version is the format version this package writes.
@@ -45,6 +47,11 @@ var ErrNotVersioned = errors.New("not a versioned Medusa export")
 
 // Document is the content of an export file.
 type Document struct {
+	// Root is the path below the mount that was exported: a folder, a
+	// single secret, or "" for the whole mount. HasRoot is false when a
+	// file does not say, so the extent of the export is unknown.
+	Root    string
+	HasRoot bool
 	Secrets []Secret
 	// Skipped lists secrets that exist but were not exported, such as
 	// secrets whose latest version is deleted.
@@ -112,7 +119,7 @@ func Unmarshal(data []byte) (*Document, error) {
 func fromTree(top map[string]interface{}) (*Document, error) {
 	for k := range top {
 		switch k {
-		case versionKey, "secrets", "skipped":
+		case versionKey, "root", "secrets", "skipped":
 		default:
 			return nil, fmt.Errorf("unknown top-level field %q", k)
 		}
@@ -123,6 +130,24 @@ func fromTree(top map[string]interface{}) (*Document, error) {
 	}
 
 	d := &Document{}
+	if raw, present := top["root"]; present {
+		root, ok := raw.(string)
+		if !ok {
+			return nil, errors.New(`"root" must be a string`)
+		}
+		d.Root, d.HasRoot = strings.Trim(root, "/"), true
+		if d.Root != "" && !validRoot(d.Root) {
+			return nil, errors.New(`"root" is not a valid path`)
+		}
+	}
+	// Every listed path must be below root, or verify looks in the wrong
+	// place.
+	inRoot := func(p string) error {
+		if d.Root == "" || p == d.Root || strings.HasPrefix(p, d.Root+"/") {
+			return nil
+		}
+		return fmt.Errorf(`secret path %q is outside "root"`, p)
+	}
 	secrets, ok := top["secrets"].([]interface{})
 	if !ok {
 		return nil, errors.New(`"secrets" must be a list`)
@@ -139,6 +164,9 @@ func fromTree(top map[string]interface{}) (*Document, error) {
 		}
 		if seen[p] {
 			return nil, fmt.Errorf("secret path %q appears more than once", p)
+		}
+		if err := inRoot(p); err != nil {
+			return nil, err
 		}
 		seen[p] = true
 		data, ok := fields["data"].(map[string]interface{})
@@ -162,11 +190,33 @@ func fromTree(top map[string]interface{}) (*Document, error) {
 			if err != nil {
 				return nil, err
 			}
+			if seen[p] {
+				return nil, fmt.Errorf(`secret path %q is listed under both "secrets" and "skipped"`, p)
+			}
+			if err := inRoot(p); err != nil {
+				return nil, err
+			}
 			reason, _ := fields["reason"].(string)
 			d.Skipped = append(d.Skipped, Skipped{Path: p, Reason: reason})
 		}
 	}
 	return d, nil
+}
+
+// validRoot reports whether root, trimmed of "/", is a usable path: no
+// empty, "." or ".." segment and no control character.
+func validRoot(root string) bool {
+	for _, seg := range strings.Split(root, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	for _, r := range root {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func checkVersion(v interface{}) error {
@@ -226,9 +276,10 @@ func marshalJSON(d *Document) ([]byte, error) {
 	}
 	out := struct {
 		Version int       `json:"medusa_export"`
+		Root    string    `json:"root"`
 		Secrets []secret  `json:"secrets"`
 		Skipped []skipped `json:"skipped,omitempty"`
-	}{Version: Version, Secrets: []secret{}}
+	}{Version: Version, Root: d.Root, Secrets: []secret{}}
 	for _, s := range d.Secrets {
 		data := s.Data
 		if data == nil {

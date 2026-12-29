@@ -29,6 +29,14 @@ const (
 	MaxSourceLength = 512
 )
 
+// IsEnvelope reports whether data is an encrypted Medusa export.
+func IsEnvelope(data []byte) bool {
+	var head struct {
+		Format string `json:"format"`
+	}
+	return json.Unmarshal(data, &head) == nil && head.Format == formatName
+}
+
 // Metadata describes when and from where an encrypted file was produced. It
 // is part of the signed header, so it cannot be changed without breaking the
 // signature.
