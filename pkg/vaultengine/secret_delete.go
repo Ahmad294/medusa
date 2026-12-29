@@ -2,10 +2,20 @@ package vaultengine
 
 import (
 	"fmt"
-	"log"
 
 	"github.com/hashicorp/vault/api"
 )
+
+// deleteError is a secret the server refused to delete. Its message is one
+// line: the path below the mount and the server's answer.
+type deleteError struct {
+	path string
+	err  error
+}
+
+func (e *deleteError) Error() string { return e.path + ": " + describeError(e.err) }
+
+func (e *deleteError) Unwrap() error { return e.err }
 
 // CollectPaths will retrieve all paths to secrets defined under the given path
 func (client *Client) CollectPaths(path string) ([]string, error) {
@@ -54,7 +64,7 @@ func (client *Client) SecretDelete(path string) (*api.Secret, error) {
 
 	result, err := client.vc.Logical().Delete(finalPath)
 	if err != nil {
-		log.Fatalf("Unable to delete secret: %s", err)
+		return nil, &deleteError{path: client.displayPath(path), err: err}
 	}
 
 	return result, nil

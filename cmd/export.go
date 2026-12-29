@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/jonasvinther/medusa/pkg/vaultengine"
@@ -40,7 +39,6 @@ var exportCmd = &cobra.Command{
 
 		engine, path, err := client.MountpathSplitPrefix(path)
 		if err != nil {
-			fmt.Println(err)
 			return err
 		}
 
@@ -49,7 +47,6 @@ var exportCmd = &cobra.Command{
 
 		exportData, err := client.FolderExport(path)
 		if err != nil {
-			fmt.Println(err)
 			return err
 		}
 
@@ -65,12 +62,10 @@ var exportCmd = &cobra.Command{
 		case "yaml":
 			data, err = vaultengine.ConvertToYaml(exportData)
 		default:
-			fmt.Printf("Wrong format '%s' specified. Available formats are yaml and json.\n", exportFormat)
-			err = errors.New("invalid export format")
+			err = fmt.Errorf("invalid export format %q: available formats are yaml and json", exportFormat)
 		}
 
 		if err != nil {
-			fmt.Println(err)
 			return err
 		}
 
