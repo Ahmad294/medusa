@@ -97,22 +97,26 @@ func TestExportPathThatIsSecretAndFolder(t *testing.T) {
 	if out != "" {
 		t.Fatalf("unexpected warning: %q", out)
 	}
-	want := "app:\n  db:\n    child:\n      c: secret-2\n    k: secret-1\n"
-	if content != want {
-		t.Fatalf("export is\n%s\nwant\n%s", content, want)
+	for _, want := range []string{
+		"  - path: app/db\n    data:\n      k: secret-1\n",
+		"  - path: app/db/child\n    data:\n      c: secret-2\n",
+	} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("export is\n%s\nwant it to contain\n%s", content, want)
+		}
 	}
 }
 
 func TestExportPathParentNotListable(t *testing.T) {
 	p := &pathServer{
 		lists: map[string]fakeAnswer{"app/db": keys("child"), "app": {403, denied}},
-		reads: map[string]fakeAnswer{"app/db/child": secret(`{"c":"secret-2"}`)},
+		reads: map[string]fakeAnswer{"app/db": {403, denied}, "app/db/child": secret(`{"c":"secret-2"}`)},
 	}
 	out, content, err := exportTo(t, p, "secret/app/db")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "WARNING: cannot check whether secret/app/db is also a secret: no list permission on secret/app/\n"; out != want {
+	if want := "WARNING: cannot check whether secret/app/db is also a secret: no list permission on secret/app/, and reading it failed (HTTP 403: permission denied)\n"; out != want {
 		t.Fatalf("warning is %q, want %q", out, want)
 	}
 	if !strings.Contains(content, "c: secret-2") {
@@ -135,20 +139,24 @@ func TestExportPathSecretUnreadable(t *testing.T) {
 	}
 }
 
-func TestExportPathSecretKeyCollides(t *testing.T) {
+// In the flat format a secret key named like an entry below it is no
+// longer a collision: both are kept.
+func TestExportPathSecretKeyLikeChild(t *testing.T) {
 	p := &pathServer{
 		lists: map[string]fakeAnswer{"app/db": keys("child"), "app": keys("db", "db/")},
 		reads: map[string]fakeAnswer{"app/db": secret(`{"child":"secret-1"}`), "app/db/child": secret(`{"c":"secret-2"}`)},
 	}
 	_, content, err := exportTo(t, p, "secret/app/db")
-	if err == nil || !strings.Contains(err.Error(), `secret/app/db: its key "child"`) {
-		t.Fatalf("unexpected error: %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(err.Error(), "secret-") {
-		t.Fatal("a value leaked into the error")
-	}
-	if content != "" {
-		t.Fatal("an output file was written")
+	for _, want := range []string{
+		"  - path: app/db\n    data:\n      child: secret-1\n",
+		"  - path: app/db/child\n    data:\n      c: secret-2\n",
+	} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("export is\n%s\nwant it to contain\n%s", content, want)
+		}
 	}
 }
 
@@ -174,7 +182,7 @@ func TestExportSingleSecretWithoutListPermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if content != "solo:\n  k: secret-1\n" {
+	if !strings.Contains(content, "  - path: solo\n    data:\n      k: secret-1\n") {
 		t.Fatalf("unexpected export:\n%s", content)
 	}
 }

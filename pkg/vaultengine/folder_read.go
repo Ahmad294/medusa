@@ -30,7 +30,7 @@ func (client *Client) FolderRead(path string) ([]interface{}, error) {
 
 	keys, ok := secret.Data["keys"].([]interface{})
 	if !ok {
-		return nil, fmt.Errorf("unexpected LIST response for [%s]: no key list", finalPath)
+		return nil, fmt.Errorf("unexpected LIST response for path [%s]: no list of keys", finalPath)
 	}
 	return keys, nil
 }
