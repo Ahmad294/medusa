@@ -6,15 +6,14 @@
 
 [![GoDoc](https://godoc.org/github.com/jonasvinther/medusa?status.svg)](https://godoc.org/github.com/jonasvinther/medusa)
 [![Go Report Card](https://goreportcard.com/badge/github.com/jonasvinther/medusa)](https://goreportcard.com/report/github.com/jonasvinther/medusa)
-[![Build status](https://github.com/jonasvinther/medusa/workflows/Go/badge.svg)](https://github.com/jonasvinther/medusa/actions)
-[![codecov](https://codecov.io/gh/jonasvinther/medusa/branch/main/graph/badge.svg)](https://codecov.io/gh/jonasvinther/medusa)
-[![CodeQL](https://github.com/jonasvinther/medusa/actions/workflows/codeql-analysis.yml/badge.svg)](https://github.com/jonasvinther/medusa/actions/workflows/codeql-analysis.yml)
+[![Build status](https://github.com/Ahmad294/medusa/actions/workflows/go.yml/badge.svg)](https://github.com/Ahmad294/medusa/actions/workflows/go.yml)
+[![CodeQL](https://github.com/Ahmad294/medusa/actions/workflows/codeql-analysis.yml/badge.svg)](https://github.com/Ahmad294/medusa/actions/workflows/codeql-analysis.yml)
 
 ## Table of Contents
 
 - [About](#about)
 - [Security](#security)
-- [Supported HashiCorp Vault versions](#supported-hashicorp-vault-versions)
+- [Supported versions](#supported-versions)
 - [How to use](#how-to-use)
   * [Setting up Medusa](#setting-up-medusa)
   * [Importing secrets](#importing-secrets)
@@ -30,8 +29,8 @@
 - [How to contribute](docs/CONTRIBUTING.md)
 
 ## About
-Medusa is a cli tool currently for importing and exporting a json or yaml file into HashiCorp Vault.
-Medusa currently supports kv1 and kv2 Vault secret engines. It works with HashiCorp Vault and OpenBao.
+Medusa is a CLI tool for exporting secrets from HashiCorp Vault or OpenBao KV mounts (v1 and v2) to a JSON or YAML file, importing them into another server, and verifying that the result matches.
+It is used to migrate secrets from HashiCorp Vault to OpenBao, keeping each secret's current value and its KV v2 metadata.
 
 Medusa asks the server which mount a path belongs to and whether it is KV v1 or v2, so `--engine-type` is not needed. If you pass it, it must match the mount, otherwise Medusa stops before reading or writing anything. If the server cannot tell Medusa the mount (for example because the token has no access to the path), Medusa stops with an error rather than guessing.
 
@@ -47,8 +46,8 @@ Medusa handles Vault tokens and plaintext secrets. It is secure by default:
 
 See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerability.
 
-## Supported HashiCorp Vault versions
-The minimum required HashiCorp Vault version that is supported by Medusa is Vault version 0.10.0. Medusa has not been tested with earlier verisons than Vault version 0.10.0.
+## Supported versions
+Medusa works with HashiCorp Vault and OpenBao. It is tested with HashiCorp Vault 1.18 and OpenBao 2.7, including an end-to-end migration from one to the other (see [test/migration/README.md](test/migration/README.md)). Earlier versions may work but are not tested. Migrating KV v2 custom metadata needs Vault 1.9 or later.
 
 ## How to use
 In this section you can read about how to configure and use Medusa.
@@ -361,6 +360,7 @@ Medusa decrypt will take a [FILE path] with [flags]
 ```
   Flags:
       --allow-legacy-unsigned   Accept legacy unsigned encrypted files, whose origin cannot be verified (unsafe)
+      --max-age duration        Refuse encrypted files created longer ago than this, e.g. 24h (0: no limit)
   -o, --output string           Write the plaintext to a file with owner-only permissions instead of stdout
   -p, --private-key string      Your RSA private key used to decrypt (PEM)
       --verify-key string       Signer's RSA public key used to verify the encrypted file (PEM)
@@ -370,17 +370,22 @@ Example:
 ```
 # Write to stdout
 ./medusa decrypt encrypted-export.json --private-key private-key.pem --verify-key signing-public-key.pem
-env:
-  dev:
-    nomad:
-      token: secret-token
-  production:
-    nomad:
-      token: secret-other-token
+medusa_export: 2
+root: payments
+secrets:
+  - path: payments/api
+    data:
+      key: abc
+  - path: payments/db
+    data:
+      password: hunter2
+      user: app
 
 # Write to a private file
 ./medusa decrypt encrypted-export.json --private-key private-key.pem --verify-key signing-public-key.pem --output plaintext-export.yaml
 ```
+
+`decrypt` prints the signer's key fingerprint, the creation time and the source on stderr after verifying the signature.
 
 ### Encrypt secrets
 > Get help with `./medusa encrypt -h`

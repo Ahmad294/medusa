@@ -11,7 +11,7 @@ The example follows these security practices:
 Allow the job to read the path it backs up, and nothing else:
 ```bash
 vault policy write medusa-backup - <<'POLICY'
-path "secret/metadata/A/*"             { capabilities = ["list"] }
+path "secret/metadata/A/*"             { capabilities = ["list", "read"] }
 path "secret/data/A/*"                 { capabilities = ["read"] }
 path "sys/internal/ui/mounts/secret/*" { capabilities = ["read"] }
 POLICY
@@ -23,6 +23,8 @@ vault write auth/kubernetes/role/medusa-backup \
     token_type=service \
     token_ttl=10m
 ```
+
+`read` on `secret/metadata/` is needed so that each secret's KV v2 metadata is included in the backup; without it the export fails rather than leaving the metadata out.
 
 `token_type=service` matters: Medusa revokes its token when the job ends, but batch tokens cannot be revoked and stay valid until their TTL expires.
 
@@ -68,7 +70,9 @@ On a trusted machine that holds the recipient's private key:
     --private-key private-key.pem --verify-key signing-public-key.pem
 ```
 
-The import target is the **parent** of the exported path (`secret`, not `secret/A`), because the export keeps the last path segment as the top-level key. Importing into `secret/A` would recreate everything under `secret/A/A/...`.
+Import into the mount (`secret`), not into the exported path: the export lists every secret with its full path below the mount, so importing into `secret/A` would recreate everything under `secret/A/A/...`.
+
+If some of the secrets still exist, the import refuses to write anything and lists them. Run it with `--dry-run` first to see what would be created and replaced, then add `--if-exists=overwrite` to replace them (or `--if-exists=skip` to keep them). Afterwards, `medusa verify secret backup.json --decrypt --private-key private-key.pem --verify-key signing-public-key.pem` checks that Vault matches the backup.
 
 ## Cleanup
 ```bash
